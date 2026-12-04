@@ -253,3 +253,22 @@ def test_build_explorer_bundle_schema(tmp_path) -> None:
     assert bundle["modal_benchmark"]["episodes"] == 100
     assert len(bundle["trajectories"]) == 1
     assert bundle["trajectories"][0]["wss"] == 1.0
+
+
+def test_explorer_static_assets_present() -> None:
+    import json
+
+    explorer_dir = Path(__file__).resolve().parents[1] / "explorer"
+    index_html = explorer_dir / "index.html"
+    readme = explorer_dir / "README.md"
+    bundle_file = explorer_dir / "data" / "benchmark_bundle.json"
+
+    assert index_html.exists()
+    assert readme.exists()
+    assert bundle_file.exists()
+    html_text = index_html.read_text(encoding="utf-8")
+    assert "./data/benchmark_bundle.json" in html_text
+    assert "@HassamGani" in html_text
+    bundle = json.loads(bundle_file.read_text(encoding="utf-8"))
+    assert "grpo_r2" in bundle["stages"]
+    assert bundle["modal_benchmark"]["episodes"] == 100

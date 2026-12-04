@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inkling-2-Mini-WSP — Trajectory Explorer &amp; Halo Post-Training Writeup</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --surface: #111827;
+      --surface-2: #182235;
+      --border: #26324a;
+      --text: #e5edf8;
+      --muted: #93a4be;
+      --accent: #38bdf8;
+      --accent-2: #818cf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top right, #14213d 0%, var(--bg) 52%);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.55;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1220px; margin: 0 auto; padding: 28px 20px 64px; }
+    .badge-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--accent);
+    }
+    .badge.green { color: var(--green); }
+    .badge.indigo { color: #a5b4fc; }
+    h1 { font-size: clamp(1.75rem, 3vw, 2.5rem); margin: 0 0 10px; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); max-width: 900px; margin: 0 0 24px; font-size: 1.02rem; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 26px; }
+    .card {
+      background: rgba(17, 24, 39, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
+    }
+    .kpi-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .kpi-val { font-size: 1.9rem; font-weight: 700; margin: 6px 0 4px; color: var(--text); }
+    .kpi-sub { font-size: 13px; color: var(--green); }
+    .kpi-sub.muted { color: var(--muted); }
+    .section-title {
+      font-size: 1.25rem; font-weight: 700; margin: 28px 0 12px;
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    }
+    .btn-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    button {
+      background: var(--surface-2); color: var(--muted); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    button:hover { border-color: var(--accent); color: var(--text); }
+    button.active { background: rgba(56, 189, 248, 0.16); border-color: var(--accent); color: var(--accent); }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px; }
+    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+    .bar-row { display: grid; grid-template-columns: 165px 1fr 68px; align-items: center; gap: 10px; margin: 10px 0; font-size: 13px; }
+    .bar-track { height: 14px; background: #0d1322; border-radius: 7px; overflow: hidden; border: 1px solid #1d2940; }
+    .bar-fill { height: 100%; border-radius: 7px; transition: width 0.25s ease; }
+    .fam-group { margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px dashed rgba(38,50,74,0.65); }
+    .fam-group:last-child { border-bottom: none; margin-bottom: 0; }
+    .fam-head { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    .mini-bars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .mini-col { background: #0c1220; border: 1px solid #1e2a42; border-radius: 8px; padding: 6px 8px; font-size: 11px; }
+    .mini-col .stage-tag { color: var(--muted); display: block; }
+    .mini-col .stage-num { font-weight: 700; font-size: 13px; }
+    .explorer-grid { display: grid; grid-template-columns: 350px 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 960px) { .explorer-grid { grid-template-columns: 1fr; } }
+    .ep-list { max-height: 680px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
+    .ep-item {
+      text-align: left; width: 100%; padding: 11px 12px; border-radius: 10px;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+    }
+    .ep-item.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.12); }
+    .ep-top { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; margin-bottom: 4px; }
+    .ep-meta { font-size: 12px; color: var(--muted); }
+    .scorecard { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin: 12px 0 16px; }
+    .sc-pill { background: #0c1220; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; text-align: center; }
+    .sc-pill span { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .sc-pill strong { font-size: 1rem; }
+    .msg { border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 10px; background: #0c1322; }
+    .msg.assistant { border-left: 3px solid var(--accent); }
+    .msg.user { border-left: 3px solid var(--accent-2); }
+    .msg-role { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 6px; }
+    pre {
+      margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono);
+      font-size: 12.5px; line-height: 1.48; color: #dbe7fa;
+    }
+    .writeup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
+    @media (max-width: 900px) { .writeup-grid { grid-template-columns: 1fr; } }
+    .code-block {
+      background: #080c15; border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px 14px; font-family: var(--mono); font-size: 12.5px; overflow-x: auto;
+    }
+    ul { margin: 8px 0 0 18px; padding: 0; }
+    li { margin-bottom: 6px; color: var(--text); font-size: 14px; }
+    .footer { margin-top: 34px; text-align: center; color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="badge-row">
+      <span class="badge">Track: ft-inkling</span>
+      <span class="badge indigo">Model: thinkingmachines/Inkling-2-Mini (26.4B / 3.4B active MoE)</span>
+      <span class="badge green">Best-Use: Modal &amp; Hugging Face Jobs</span>
+      <span class="badge">Team lead: @HassamGani</span>
+    </div>
+
+    <h1>Inkling-2-Mini-WSP: Weight-Space Programming via Zero-Contamination RL</h1>
+    <p class="subtitle">
+      Two-stage Halo post-training (Cold-Start LoRA SFT + Iterative DAPO/Quantile-Norm Offline GRPO) on
+      <a href="https://github.com/WeightLabs/WeightSpaceGym" target="_blank" rel="noreferrer">WeightSpaceGym</a>,
+      lifting unseen dev Weight-Space Score (WSS) from <strong>0.1910 &rarr; 0.5771 (+202.1%)</strong> and solve rate
+      from <strong>7.1% &rarr; 42.9% (6&times;)</strong> on 1&times; NVIDIA H200.
+    </p>
+
+    <div class="kpi-grid" id="kpi-grid"></div>
+
+    <div class="section-title">
+      <span>1. Post-Training Progression &amp; Per-Family Ablation (28 Unseen Dev Tasks)</span>
+      <div class="btn-group" id="metric-toggle">
+        <button class="active" data-metric="mean_wss">Mean WSS</button>
+        <button data-metric="solve_rate">Solve Rate (&ge;0.85)</button>
+        <button data-metric="format_rate">Format Rate</button>
+        <button data-metric="exec_rate">Exec Rate</button>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <h3 style="margin-top:0;font-size:1rem;">Overall Ladder (Base &rarr; SFT &rarr; GRPO-R1 &rarr; GRPO-R2)</h3>
+        <div id="overall-chart"></div>
+        <p style="font-size:12.5px;color:var(--muted);margin-top:14px;margin-bottom:0;">
+          <strong>Key Ablation Insight:</strong> Unbalanced GRPO-R1 trained only on 16 groups from 4 families boosted
+          <code>closed_form_edit</code> (+0.3550) but drifted on omitted <code>transformer_lora_edit</code>.
+          Balanced 6-family KL-regularized GRPO-R2 (28 groups / 168 rollouts, <code>kl_beta=0.10</code>,
+          <code>lr=3e-6</code>) recovers <code>transformer_lora_edit</code> and beats both Base and SFT overall.
+        </p>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0;font-size:1rem;">Per-Family Comparison (All 7 Procedural WSP Families)</h3>
+        <div id="family-chart"></div>
+      </div>
+    </div>
+
+    <div class="section-title">
+      <span>2. Multi-Turn Trajectory Explorer (Real Curated Episodes)</span>
+      <div class="btn-group" id="family-filter"></div>
+    </div>
+
+    <div class="explorer-grid">
+      <div class="card">
+        <div class="ep-list" id="ep-list"></div>
+      </div>
+      <div class="card" id="ep-detail">
+        <p style="color:var(--muted);">Loading trajectory bundle...</p>
+      </div>
+    </div>
+
+    <div class="section-title"><span>3. Competition Writeup &amp; Reproducibility</span></div>
+
+    <div class="writeup-grid">
+      <div class="card">
+        <h3 style="margin-top:0;">What We Did &amp; Why</h3>
+        <p style="font-size:14px;">
+          White-box neural inspection and mechanistic weight editing (<strong>Weight-Space Programming</strong>) require an agent to inspect <code>.npz</code> weight tensors in Python, localize anomalies or gauge symmetries analytically, perform closed-form weight repairs without gradient descent, and emit a structured <code>submission.json</code> + <code>edited_weights.npz</code>.
+        </p>
+        <p style="font-size:14px;">
+          Base <code>thinkingmachines/Inkling-2-Mini</code> rarely emits the expected protocol (<code>7.1%</code> format compliance, <code>0.1910</code> mean WSS). Rather than risk benchmark contamination, we built <strong>WeightSpaceGym</strong>—7 zero-contamination procedural WSP families verified by <code>verify_zero_contamination.py</code> and 42 CPU unit tests—and post-trained Inkling-2-Mini in Halo without modifying core trainer code.
+        </p>
+        <h4 style="margin-bottom:6px;">Method</h4>
+        <ul>
+          <li><strong>Stage 1 — Cold-Start LoRA SFT (<code>48</code> steps, <code>38m 23s</code> on 1&times; H200):</strong> 638 verified deduplicated trajectories (<code>wss &ge; 0.85</code>) synthesized with <code>gpt-4.1</code> across all 7 families (<code>WeightLabs/WeightSpaceGym-SFT</code>), reaching <code>90.34%</code> eval token accuracy (<code>checkpoint-48</code>).</li>
+          <li><strong>Stage 2 — Balanced Offline GRPO Round 2 (<code>30</code> steps, <code>9m 12s</code> on 1&times; H200):</strong> Merged <code>checkpoint-48</code> in <code>bfloat16</code> via Halo's <code>merge_peft_adapters.py</code>, generated <code>G=6</code> rollouts/prompt across non-saturated families, dropped zero-variance groups into <code>WeightLabs/WeightSpaceGym-OfflineGRPO-V2</code> (28 groups / 168 trajectories), and trained with DAPO + quantile advantage normalization (<code>kl_beta=0.10</code>, <code>lr=3e-6</code>, <code>1.5</code> epochs &rarr; <code>GRPO-R2-LoRA/checkpoint-30</code>).</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">How to Reproduce</h3>
+        <div class="code-block"><pre># Stage 1: Cold-Start LoRA SFT (1x H200, ~39m)
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+  python scripts/training/sft.py competition/wsp/inkling2_mini_sft_1gpu_lora.yaml --report_to=none
+
+# Merge SFT LoRA &amp; Stage 2: Offline GRPO Round 2 (1x H200, ~9m)
+PYTHONPATH=. python scripts/after_training/merge_peft_adapters.py \
+  --adapter_dir /tmp/sft_adapter/checkpoint-48 --output_dir /tmp/sft_merged --dtype bfloat16
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+  python scripts/training/grpo/offline.py competition/wsp/inkling2_mini_offline_grpo_r2_lora.yaml \
+  --model_name_or_path=/tmp/sft_merged --report_to=none
+
+# Modal 100-Episode Parallel Sandbox Verification (4.233s wall, 23.62 eps/s)
+PYTHONPATH=WeightSpaceGym/src modal run WeightSpaceGym/modal_app.py::benchmark</pre></div>
+
+        <h4 style="margin-bottom:6px;margin-top:16px;">Platforms Used &amp; Third-Party Materials</h4>
+        <ul>
+          <li><strong>Hugging Face Jobs (1&times; NVIDIA H200):</strong> Executed Cold-Start SFT, SFT merge, rollout collection, GRPO-R1/R2 training, and all 4-stage batched evaluations.</li>
+          <li><strong>Modal (<code>ap-dyRVCp7tFYMJbtD4pR0jjC</code>):</strong> Parallel serverless sandbox evaluation across all 7 families—<code>100</code> concurrent episodes in <code>4.233s</code> (<code>23.62 eps/s</code>, <code>31.48 ms</code> mean wall time, <code>100% exec_ok</code>).</li>
+          <li><strong>OpenAI <code>gpt-4.1</code> &amp; Hugging Face Spaces:</strong> SFT teacher synthesis (<code>638</code> traces) and static writeup/explorer hosting.</li>
+          <li><strong>Builds on:</strong> <code>thinkingmachines/Inkling-2-Mini</code>, <code>whitecircle/halo</code> (<code>competition</code> branch <code>f08583f65e4b</code>), and <code>WeightLabs/WeightSpaceGym</code> (Apache-2.0).</li>
+        </ul>
+
+        <h4 style="margin-bottom:6px;margin-top:14px;">Limits</h4>
+        <p style="font-size:13.5px;color:var(--muted);margin:0;">
+          Zero-shot transfer from WeightSpaceGym's <code>&lt;python&gt;</code> + <code>submission.json</code> schema to held-out WeightSpaceBench v1.0 (<code>```python```</code> + <code>submission.safetensors</code> / <code>diagnosis.json</code>, 10 tasks in <code>open</code> mode) stayed at <code>0.04</code> for both Base and SFT due to tool-protocol mismatch. Evaluated dev ladder covers 28 unseen WeightSpaceGym tasks (seeds <code>9000–9001</code>, difficulties <code>1–2</code>). Team lead: <strong>@HassamGani</strong>.
+        </p>
+      </div>
+    </div>
+
+    <div class="footer">
+      Built from verified Halo, Hugging Face Jobs, and Modal logs &middot; Zero-contamination verified across 24 files &middot; Team lead: @HassamGani
+    </div>
+  </div>
+
+  <script>
+    const STAGE_META = [
+      { key: "base", name: "Base Inkling-2-Mini", color: "#64748b" },
+      { key: "sft", name: "Cold-Start SFT (ckpt-48)", color: "#818cf8" },
+      { key: "grpo_r1", name: "Offline GRPO R1 (unbalanced)", color: "#fbbf24" },
+      { key: "grpo_r2", name: "Offline GRPO R2 (balanced)", color: "#34d399" },
+    ];
+
+    let BUNDLE = null;
+    let ACTIVE_METRIC = "mean_wss";
+    let ACTIVE_FAMILY = "all";
+    let ACTIVE_EP_IDX = 0;
+
+    function fmtPct(v) { return (Number(v || 0) * 100).toFixed(1) + "%"; }
+    function fmtVal(metric, v) {
+      return metric === "mean_wss" ? Number(v || 0).toFixed(4) : fmtPct(v);
+    }
+
+    function renderKPIs() {
+      const s = BUNDLE.stages;
+      const base = s.base || {};
+      const r2 = s.grpo_r2 || s.sft || {};
+      const modal = BUNDLE.modal_benchmark || {};
+      const cards = [
+        {
+          label: "Final Mean WSS (28 Unseen Tasks)",
+          val: (r2.mean_wss || 0).toFixed(4),
+          sub: `+${((r2.mean_wss || 0) - (base.mean_wss || 0)).toFixed(4)} vs Base (${(base.mean_wss || 0).toFixed(4)})`,
+          cls: "",
+        },
+        {
+          label: "Solve Rate (WSS >= 0.85)",
+          val: fmtPct(r2.solve_rate),
+          sub: `${r2.solved_085 || 0}/${r2.tasks || 28} solved (Base: ${base.solved_085 || 0}/${base.tasks || 28}, 6x)`,
+          cls: "",
+        },
+        {
+          label: "Format & Execution Rate",
+          val: `${fmtPct(r2.format_rate)} / ${fmtPct(r2.exec_rate)}`,
+          sub: `Format lifted from ${fmtPct(base.format_rate)} -> ${fmtPct(r2.format_rate)}`,
+          cls: "",
+        },
+        {
+          label: "Modal 100-Episode Sandbox Benchmark",
+          val: modal.wall_s ? `${modal.wall_s}s` : "N/A",
+          sub: modal.episodes_per_s ? `${modal.episodes_per_s} eps/s · ${modal.mean_sandbox_wall_ms} ms mean · ${modal.exec_ok}/100 ok` : "",
+          cls: "muted",
+        },
+      ];
+      document.getElementById("kpi-grid").innerHTML = cards.map(c => `
+        <div class="card">
+          <div class="kpi-label">${c.label}</div>
+          <div class="kpi-val">${c.val}</div>
+          <div class="kpi-sub ${c.cls}">${c.sub}</div>
+        </div>
+      `).join("");
+    }
+
+    function renderOverallChart() {
+      const stages = BUNDLE.stages;
+      document.getElementById("overall-chart").innerHTML = STAGE_META.map(m => {
+        const d = stages[m.key];
+        if (!d) return "";
+        const val = Number(d[ACTIVE_METRIC] || 0);
+        const pct = Math.max(2, Math.min(100, val * 100));
+        return `
+          <div class="bar-row">
+            <span style="color:var(--text);font-weight:600;">${m.name}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${m.color};"></div></div>
+            <span style="text-align:right;font-family:var(--mono);font-weight:700;">${fmtVal(ACTIVE_METRIC, val)}</span>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderFamilyChart() {
+      const stages = BUNDLE.stages;
+      const fams = Object.keys((stages.grpo_r2 || stages.sft || {}).per_family || {}).sort();
+      document.getElementById("family-chart").innerHTML = fams.map(fam => {
+        const cols = STAGE_META.map(m => {
+          const fd = ((stages[m.key] || {}).per_family || {})[fam] || {};
+          const v = Number(fd[ACTIVE_METRIC] || 0);
+          return `
+            <div class="mini-col" style="border-top:2px solid ${m.color};">
+              <span class="stage-tag">${m.key.toUpperCase()}</span>
+              <span class="stage-num">${fmtVal(ACTIVE_METRIC, v)}</span>
+            </div>
+          `;
+        }).join("");
+        const r2f = ((stages.grpo_r2 || {}).per_family || {})[fam] || {};
+        return `
+          <div class="fam-group">
+            <div class="fam-head">
+              <code>${fam}</code>
+              <span style="color:var(--muted);">R2 solved: ${r2f.solved_085 ?? 0}/${r2f.tasks ?? 4}</span>
+            </div>
+            <div class="mini-bars">${cols}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function filteredTrajectories() {
+      const list = BUNDLE.trajectories || [];
+      if (ACTIVE_FAMILY === "all") return list;
+      return list.filter(t => t.family === ACTIVE_FAMILY);
+    }
+
+    function renderFilterButtons() {
+      const fams = ["all", ...Array.from(new Set((BUNDLE.trajectories || []).map(t => t.family))).sort()];
+      const el = document.getElementById("family-filter");
+      el.innerHTML = fams.map(f => `<button class="${f === ACTIVE_FAMILY ? "active" : ""}" data-fam="${f}">${f}</button>`).join("");
+      el.querySelectorAll("button").forEach(btn => {
+        btn.onclick = () => {
+          ACTIVE_FAMILY = btn.dataset.fam;
+          ACTIVE_EP_IDX = 0;
+          renderFilterButtons();
+          renderEpisodeList();
+          renderEpisodeDetail();
+        };
+      });
+    }
+
+    function renderEpisodeList() {
+      const items = filteredTrajectories();
+      const el = document.getElementById("ep-list");
+      el.innerHTML = items.map((ep, idx) => `
+        <button class="ep-item ${idx === ACTIVE_EP_IDX ? "active" : ""}" data-idx="${idx}">
+          <div class="ep-top">
+            <span>${ep.family}</span>
+            <span style="color:${ep.wss >= 0.85 ? "var(--green)" : "var(--amber)"}">WSS ${Number(ep.wss).toFixed(3)}</span>
+          </div>
+          <div class="ep-meta">${ep.stage.toUpperCase()} &middot; seed=${ep.seed} d=${ep.difficulty} &middot; ${ep.messages.length} turns</div>
+        </button>
+      `).join("");
+      el.querySelectorAll(".ep-item").forEach(btn => {
+        btn.onclick = () => {
+          ACTIVE_EP_IDX = Number(btn.dataset.idx);
+          renderEpisodeList();
+          renderEpisodeDetail();
+        };
+      });
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function renderEpisodeDetail() {
+      const items = filteredTrajectories();
+      const ep = items[ACTIVE_EP_IDX];
+      const el = document.getElementById("ep-detail");
+      if (!ep) {
+        el.innerHTML = `<p style="color:var(--muted);">No episodes match filter.</p>`;
+        return;
+      }
+      const sc = ep.scorecard || {};
+      const msgsHtml = (ep.messages || []).map((m, i) => `
+        <div class="msg ${m.role === "assistant" ? "assistant" : "user"}">
+          <div class="msg-role">Turn ${Math.floor(i / 2) + 1} &middot; ${escapeHtml(m.role)}</div>
+          <pre>${escapeHtml(m.content)}</pre>
+        </div>
+      `).join("");
+      el.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div>
+            <strong style="font-size:1.05rem;"><code>${escapeHtml(ep.task_id)}</code></strong>
+            <div style="font-size:12.5px;color:var(--muted);">Stage: <strong>${ep.stage.toUpperCase()}</strong> &middot; Family: ${escapeHtml(ep.family)} &middot; exec_ok=${ep.exec_ok} &middot; format_ok=${ep.format_ok}</div>
+          </div>
+        </div>
+        <div class="scorecard">
+          <div class="sc-pill"><span>WSS</span><strong style="color:var(--green);">${Number(sc.wss ?? ep.wss).toFixed(3)}</strong></div>
+          <div class="sc-pill"><span>Triage</span><strong>${Number(sc.triage ?? 0).toFixed(2)}</strong></div>
+          <div class="sc-pill"><span>Localization</span><strong>${Number(sc.localization ?? 0).toFixed(2)}</strong></div>
+          <div class="sc-pill"><span>Efficacy</span><strong>${Number(sc.efficacy ?? 0).toFixed(2)}</strong></div>
+          <div class="sc-pill"><span>Specificity</span><strong>${Number(sc.specificity ?? 0).toFixed(2)}</strong></div>
+          <div class="sc-pill"><span>Reward</span><strong>${Number(ep.reward ?? 0).toFixed(3)}</strong></div>
+        </div>
+        <div>${msgsHtml}</div>
+      `;
+    }
+
+    async function init() {
+      const resp = await fetch("./data/benchmark_bundle.json");
+      BUNDLE = await resp.json();
+      renderKPIs();
+      renderOverallChart();
+      renderFamilyChart();
+      renderFilterButtons();
+      renderEpisodeList();
+      renderEpisodeDetail();
+
+      document.querySelectorAll("#metric-toggle button").forEach(btn => {
+        btn.onclick = () => {
+          ACTIVE_METRIC = btn.dataset.metric;
+          document.querySelectorAll("#metric-toggle button").forEach(b => b.classList.remove("active"));
+          btn.classList.add("active");
+          renderOverallChart();
+          renderFamilyChart();
+        };
+      });
+    }
+
+    init().catch(err => {
+      document.getElementById("ep-detail").innerHTML = `<p style="color:var(--rose);">Failed to load bundle: ${escapeHtml(err)}</p>`;
+    });
+  </script>
+</body>
+</html>
