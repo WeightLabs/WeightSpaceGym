@@ -153,7 +153,7 @@ class InklingLocalClient:
             prompt_texts,
             padding=True,
             truncation=True,
-            max_length=6144,
+            max_length=4096,
             return_tensors="pt",
             add_special_tokens=False,
         )
@@ -218,6 +218,9 @@ class InklingLocalClient:
                 )
             )
         mean_tok = sum(gen_counts) / max(1, len(gen_counts))
+        del input_ids, attention_mask, out_ids
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
         print(
             f"[gen] batch={len(requests)} prompt_max={padded_prompt_len} "
             f"gen_tokens_mean={mean_tok:.1f} wall_s={latency:.2f}",
@@ -634,8 +637,9 @@ def run_grpo_rollouts(
     max_tokens: int,
     reasoning_effort: str,
     use_whitecircle: bool,
+    upload_repo: str | None = None,
 ) -> dict[str, Any]:
-    """Collect G batched rollouts per prompt from SFT Inkling-2-Mini and export Halo Offline GRPO JSONL."""
+    """Collect G batched rollouts per prompt incrementally and export Halo Offline GRPO JSONL."""
     out_dir.mkdir(parents=True, exist_ok=True)
     selected_fams = list_families() if families == ["all"] else families
     tasks = [
@@ -644,7 +648,6 @@ def run_grpo_rollouts(
         for diff in difficulties
         for idx in range(seeds_per_family)
     ]
-    expanded = [t for t in tasks for _ in range(group_size)]
     client = InklingLocalClient(
         model,
         tokenizer,
@@ -654,41 +657,56 @@ def run_grpo_rollouts(
         default_temperature=temperature,
         reasoning_effort=reasoning_effort,
     )
-    results = _run_batched_episodes(
-        client,
-        expanded,
-        batch_size=batch_size,
-        max_turns=5,
-        max_tokens=max_tokens,
-        temperature=temperature,
-        use_whitecircle=use_whitecircle,
-    )
 
     raw_out = out_dir / "grpo_rollouts_raw.jsonl"
     export_out = out_dir / "weightspacegym_grpo.jsonl"
-    grouped = []
-    with raw_out.open("w", encoding="utf-8") as fh:
-        for i, (fam, seed, diff) in enumerate(tasks):
-            slice_res = results[i * group_size : (i + 1) * group_size]
-            prompt_msgs = slice_res[0][0]
-            eps = [ep for _, ep in slice_res]
-            grouped.append((prompt_msgs, eps))
-            fh.write(
-                json.dumps(
-                    {
-                        "family": fam,
-                        "seed": seed,
-                        "difficulty": diff,
-                        "prompt": prompt_msgs,
-                        "episodes": [e.to_dict() for e in eps],
-                    }
-                )
-                + "\n"
-            )
-            rewards = [round(e.reward, 3) for e in eps]
-            print(f"[grpo] {i + 1}/{len(tasks)} {fam} seed={seed} d={diff} rewards={rewards}", flush=True)
+    grouped: list[tuple[list[dict[str, str]], list[EpisodeResult]]] = []
+    tasks_per_wave = max(1, batch_size // max(1, group_size))
+    wave_idx = 0
+    stats: dict[str, Any] = {}
 
-    stats = export_offline_grpo_jsonl(grouped, export_out, drop_zero_std=True)
+    with raw_out.open("w", encoding="utf-8") as fh:
+        for start in range(0, len(tasks), tasks_per_wave):
+            wave_tasks = tasks[start : start + tasks_per_wave]
+            expanded = [t for t in wave_tasks for _ in range(group_size)]
+            results = _run_batched_episodes(
+                client,
+                expanded,
+                batch_size=len(expanded),
+                max_turns=5,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                use_whitecircle=use_whitecircle,
+            )
+            for j, (fam, seed, diff) in enumerate(wave_tasks):
+                slice_res = results[j * group_size : (j + 1) * group_size]
+                prompt_msgs = slice_res[0][0]
+                eps = [ep for _, ep in slice_res]
+                grouped.append((prompt_msgs, eps))
+                fh.write(
+                    json.dumps(
+                        {
+                            "family": fam,
+                            "seed": seed,
+                            "difficulty": diff,
+                            "prompt": prompt_msgs,
+                            "episodes": [e.to_dict() for e in eps],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.flush()
+                rewards = [round(e.reward, 3) for e in eps]
+                print(
+                    f"[grpo] {start + j + 1}/{len(tasks)} {fam} seed={seed} d={diff} rewards={rewards}",
+                    flush=True,
+                )
+
+            wave_idx += 1
+            if wave_idx % 2 == 0 or (start + tasks_per_wave) >= len(tasks):
+                stats = export_offline_grpo_jsonl(grouped, export_out, drop_zero_std=True)
+                _upload_file(upload_repo, export_out, "train.jsonl")
+
     summary = {"tasks": len(tasks), "group_size": group_size, "export_stats": stats}
     (out_dir / "grpo_rollouts_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"Exported Offline GRPO JSONL -> {export_out}: {stats}", flush=True)
@@ -781,8 +799,8 @@ def main(argv: list[str] | None = None) -> int:
             max_tokens=args.max_tokens,
             reasoning_effort=args.reasoning_effort,
             use_whitecircle=args.whitecircle,
+            upload_repo=args.upload_repo,
         )
-        _upload_file(args.upload_repo, args.out_dir / "weightspacegym_grpo.jsonl", "train.jsonl")
         _upload_outputs("WeightLabs/WeightSpaceGym-EvalLogs", args.out_dir, args.upload_prefix)
 
     return 0

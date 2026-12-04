@@ -21,6 +21,7 @@ if [[ "${MODE}" == "eval-wsb" || "${MODE}" == "eval-all" ]]; then
   PYTHONPATH=/tmp/WeightSpaceBench python /tmp/WeightSpaceBench/scripts/fetch_assets.py --suite compile
   PYTHONPATH=/tmp/WeightSpaceBench python /tmp/WeightSpaceBench/scripts/fetch_assets.py --suite control
 fi
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 PYTHONPATH=/tmp/WeightSpaceGym/src python /tmp/WeightSpaceGym/scripts/eval_inkling_hf.py \
   --mode "${MODE}" \
   --wsb-dir /tmp/WeightSpaceBench \
