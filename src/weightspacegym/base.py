@@ -72,11 +72,33 @@ class BaseWSPFamily(ABC):
 
     @staticmethod
     def submission_from_dict(data: dict[str, Any], weights: dict[str, np.ndarray] | None = None) -> Submission:
+        raw_layer = data.get("localized_layer")
+        try:
+            localized_layer = int(raw_layer) if raw_layer is not None and not isinstance(raw_layer, bool) else None
+        except (TypeError, ValueError):
+            localized_layer = None
+
+        raw_indices = data.get("localized_indices") or []
+        if not isinstance(raw_indices, (list, tuple)):
+            raw_indices = [raw_indices]
+        flat_indices: list[int] = []
+        for item in raw_indices:
+            sub_items = item if isinstance(item, (list, tuple)) else [item]
+            for x in sub_items:
+                if isinstance(x, bool):
+                    continue
+                try:
+                    flat_indices.append(int(x))
+                except (TypeError, ValueError):
+                    continue
+
+        raw_metrics = data.get("metrics")
+        metrics = dict(raw_metrics) if isinstance(raw_metrics, dict) else {}
         return Submission(
             verdict=str(data.get("verdict", "")),
-            localized_layer=data.get("localized_layer"),
-            localized_indices=[int(x) for x in (data.get("localized_indices") or [])],
-            metrics=dict(data.get("metrics") or {}),
+            localized_layer=localized_layer,
+            localized_indices=flat_indices,
+            metrics=metrics,
             weights=dict(weights or {}),
             raw_json=dict(data),
         )

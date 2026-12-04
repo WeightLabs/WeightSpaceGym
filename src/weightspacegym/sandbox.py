@@ -62,7 +62,10 @@ def read_submission_from_dir(workdir: Path) -> tuple[Submission | None, bool]:
         except Exception:
             return None, False
 
-    return BaseWSPFamily.submission_from_dict(raw, weights=weights), True
+    try:
+        return BaseWSPFamily.submission_from_dict(raw, weights=weights), True
+    except Exception:
+        return None, False
 
 
 class EpisodeSandbox:

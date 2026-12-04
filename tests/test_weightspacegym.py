@@ -187,3 +187,24 @@ def test_curriculum_selection_from_raw_jsonl(tmp_path: Path):
 
     bumped = mod.select_curriculum_tasks(raw_path, bump_difficulty=True)
     assert bumped == [("transformer_lora_edit", 3, 3)]
+
+
+def test_malformed_submission_parsing_does_not_crash(tmp_path: Path):
+    from weightspacegym.base import BaseWSPFamily
+    from weightspacegym.sandbox import read_submission_from_dir
+
+    parsed = BaseWSPFamily.submission_from_dict(
+        {
+            "verdict": "defective",
+            "localized_layer": "1",
+            "localized_indices": [[0, 3], "bad", 5],
+            "metrics": ["unexpected_list"],
+        }
+    )
+    assert parsed.localized_layer == 1
+    assert parsed.localized_indices == [0, 3, 5]
+    assert parsed.metrics == {}
+
+    (tmp_path / "submission.json").write_text("{not valid json", encoding="utf-8")
+    sub, fmt_ok = read_submission_from_dir(tmp_path)
+    assert sub is None and fmt_ok is False
