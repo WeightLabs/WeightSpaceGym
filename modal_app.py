@@ -91,3 +91,57 @@ def smoke() -> None:
     results = list(grade_code_episode.starmap(calls))
     for r in results:
         print(r["task_id"], "exec_ok=", r["exec_ok"], "wss=", r["scorecard"]["wss"])
+
+
+@app.local_entrypoint()
+def benchmark(n: int = 100, out_path: str = "modal_benchmark.json") -> None:
+    """Fan out N concurrent isolated sandbox episodes across all 7 families on Modal."""
+    import json
+    import time
+    from pathlib import Path
+    from weightspacegym import list_families, make_task, reference_solve
+
+    fams = list_families()
+    calls: list[tuple[str, int, int, str]] = []
+    for i in range(max(1, int(n))):
+        fam = fams[i % len(fams)]
+        seed = 500 + (i // len(fams))
+        diff = (i % 3) + 1
+        spec, oracle = make_task(fam, seed=seed, difficulty=diff)
+        # Alternate between valid reference metadata and minimal noop submissions
+        if i % 2 == 0:
+            sub = reference_solve(spec, oracle)
+            payload_json = json.dumps(
+                {
+                    "verdict": sub.verdict,
+                    "localized_layer": sub.localized_layer,
+                    "localized_indices": sub.localized_indices,
+                    "report": sub.report,
+                    "extra": sub.extra,
+                },
+                default=lambda o: o.tolist() if hasattr(o, "tolist") else float(o),
+            )
+            code = f"from pathlib import Path\nPath('submission.json').write_text({payload_json!r})\n"
+        else:
+            noop_json = json.dumps(spec.noop_submission)
+            code = f"from pathlib import Path\nPath('submission.json').write_text({noop_json!r})\n"
+        calls.append((fam, seed, diff, code))
+
+    t0 = time.monotonic()
+    results = list(grade_code_episode.starmap(calls))
+    wall_s = round(time.monotonic() - t0, 3)
+
+    exec_ok_count = sum(1 for r in results if r["exec_ok"])
+    wall_ms_vals = [float(r["wall_ms"]) for r in results]
+    summary = {
+        "episodes": len(results),
+        "families": fams,
+        "wall_s": wall_s,
+        "episodes_per_s": round(len(results) / max(1e-6, wall_s), 2),
+        "mean_sandbox_wall_ms": round(sum(wall_ms_vals) / max(1, len(wall_ms_vals)), 2),
+        "max_sandbox_wall_ms": round(max(wall_ms_vals, default=0.0), 2),
+        "exec_ok": exec_ok_count,
+        "exec_ok_rate": round(exec_ok_count / max(1, len(results)), 4),
+    }
+    Path(out_path).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(summary, indent=2))
