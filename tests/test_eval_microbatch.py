@@ -201,3 +201,55 @@ def test_modal_benchmark_code_builder_all_families(tmp_path) -> None:
         code_noop = modal_mod._build_benchmark_code(fam, seed=500 + idx, difficulty=1, use_reference=False)
         assert "submission.json" in code_ref
         assert "submission.json" in code_noop
+
+
+def test_build_explorer_bundle_schema(tmp_path) -> None:
+    import json
+    import sys
+
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "build_explorer_bundle.py"
+    spec = importlib.util.spec_from_file_location("wsg_build_bundle_test", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["wsg_build_bundle_test"] = mod
+    spec.loader.exec_module(mod)
+
+    base_p = tmp_path / "base.json"
+    sft_p = tmp_path / "sft.json"
+    modal_p = tmp_path / "modal.json"
+    traces_p = tmp_path / "traces.jsonl"
+    base_p.write_text(json.dumps({"label": "base", "tasks": 28, "solved_085": 2, "mean_wss": 0.191, "per_family": {}}))
+    sft_p.write_text(json.dumps({"variants": {"sft": {"label": "sft", "tasks": 28, "solved_085": 10, "mean_wss": 0.5396, "per_family": {}}}}))
+    modal_p.write_text(json.dumps({"episodes": 100, "wall_s": 4.233, "episodes_per_s": 23.62}))
+    traces_p.write_text(
+        json.dumps(
+            {
+                "task_id": "t-1",
+                "family": "closed_form_edit",
+                "seed": 9000,
+                "difficulty": 1,
+                "scorecard": {"wss": 1.0},
+                "reward": 1.0,
+                "exec_ok": True,
+                "format_ok": True,
+                "messages": [{"role": "assistant", "content": "<python>print(1)</python>"}],
+            }
+        )
+        + "\n"
+    )
+
+    bundle = mod.build_bundle(
+        base_json=base_p,
+        sft_json=sft_p,
+        grpo_r1_json=None,
+        grpo_r2_json=tmp_path / "missing_r2.json",
+        modal_json=modal_p,
+        sft_traces=traces_p,
+    )
+    assert bundle["schema_version"] == 1
+    assert list(bundle["stages"].keys()) == ["base", "sft"]
+    assert bundle["stages"]["base"]["mean_wss"] == 0.191
+    assert bundle["stages"]["sft"]["mean_wss"] == 0.5396
+    assert bundle["modal_benchmark"]["episodes"] == 100
+    assert len(bundle["trajectories"]) == 1
+    assert bundle["trajectories"][0]["wss"] == 1.0
