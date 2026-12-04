@@ -1,0 +1,59 @@
+# Halo Offline GRPO (1-GPU LoRA) for thinkingmachines/Inkling-2-Mini on WeightSpaceGym rollouts
+# Aligned with whitecircle/halo (competition branch f08583f65):
+#   examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml & examples/grpo/offline/gemma4/offline-grpo-gemma4-26b-a4b-gsm8k.yaml
+# Override --model_name_or_path with the merged SFT checkpoint at launch time.
+# Launch:
+#   PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/grpo/offline.py \
+#     halo_configs/inkling2_mini_offline_grpo_lora.yaml --model_name_or_path <sft_merged_dir>
+
+# --- Model ---
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+pad_token: "<|endoftext|>"
+moe_balancing: none
+
+# --- LoRA ---
+use_peft: true
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+# --- Dataset ---
+dataset:
+  - WeightLabs/WeightSpaceGym-OfflineGRPO
+test_size: 0.05
+
+# --- Offline GRPO Hyperparameters ---
+advantage_method: quantile_norm
+loss_type: dapo
+kl_beta: 0.05
+initial_min_log_prob: -0.5
+use_chunked_grpo_logprobs: true
+drop_degenerate_groups: true
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+learning_rate: 5.0e-06
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 10
+num_train_epochs: 1.0
+
+# --- Sequence Lengths ---
+max_prompt_length: 1024
+max_completion_length: 3072
+
+# --- Output & Logging ---
+output_dir: checkpoints/inkling2-mini-wsp-offline-grpo-lora
+save_steps: 50
+eval_strategy: steps
+eval_steps: 25
+save_total_limit: 2
+save_only_model: true
+logging_steps: 1
+report_to: none
+remove_unused_columns: false
+dataloader_drop_last: true
