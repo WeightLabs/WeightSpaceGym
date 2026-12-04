@@ -1,0 +1,37 @@
+# Halo Cold-Start SFT (LoRA) for thinkingmachines/Inkling-Small on text-only wsp-gym traces
+# Usage: halo launch sft halo_configs/inkling_small_sft_lora.yaml -n 8
+
+model_name_or_path: thinkingmachines/Inkling-Small
+dataset: ./data/wsp_gym_sft.jsonl
+output_dir: ./checkpoints/inkling_small_wsp_sft_lora
+
+attn_implementation: sdpa
+pad_token: "<|unused|>"
+packing: false
+moe_balancing: bias_update
+
+# LoRA adapters verified by Halo Inkling tests (expert + attention/mixed adapters)
+use_lora: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target_modules:
+  - gate_up_proj
+  - down_proj
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+
+expert_parallel_size: 4
+expert_tensor_parallel_size: 2
+
+per_device_train_batch_size: 2
+gradient_accumulation_steps: 4
+max_length: 4096
+learning_rate: 2.0e-5
+warmup_ratio: 0.05
+num_train_epochs: 2
+bf16: true
+logging_steps: 10
+save_strategy: epoch
