@@ -17,6 +17,7 @@ rollout = [
 ]
 modal = [
   "modal>=0.70",
+  "python-socks>=2.5",
 ]
 dev = [
   "pytest>=8",
