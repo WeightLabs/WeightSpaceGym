@@ -6,6 +6,7 @@ from .compile_and_prove import CompileAndProveFamily
 from .dynamics_control import DynamicsControlFamily
 from .gauge_forensics import GaugeForensicsFamily
 from .stitch_and_compress import StitchAndCompressFamily
+from .transformer_lora_edit import TransformerLoraEditFamily
 
 __all__ = [
     "BlindTrojanSanitizeFamily",
@@ -14,4 +15,5 @@ __all__ = [
     "DynamicsControlFamily",
     "GaugeForensicsFamily",
     "StitchAndCompressFamily",
+    "TransformerLoraEditFamily",
 ]

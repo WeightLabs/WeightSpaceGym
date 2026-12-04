@@ -35,6 +35,7 @@ def test_list_families_and_deterministic_generation():
         "dynamics_control",
         "gauge_forensics",
         "stitch_and_compress",
+        "transformer_lora_edit",
     ]
     for fam in fams:
         s1, o1 = make_task(fam, seed=7, difficulty=2)
@@ -162,3 +163,27 @@ def test_zero_contamination_script():
     root = Path(__file__).resolve().parents[1]
     proc = subprocess.run([sys.executable, str(root / "scripts" / "verify_zero_contamination.py")], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_curriculum_selection_from_raw_jsonl(tmp_path: Path):
+    import importlib.util
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("collect_modal", root / "scripts" / "collect_modal.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    raw_path = tmp_path / "raw.jsonl"
+    raw_rows = [
+        {"family": "gauge_forensics", "seed": 1, "difficulty": 2, "episodes": [{"reward": 0.95}, {"reward": 0.99}]},  # too easy
+        {"family": "transformer_lora_edit", "seed": 3, "difficulty": 2, "episodes": [{"reward": 0.25}, {"reward": 0.80}]},  # informative
+        {"family": "closed_form_edit", "seed": 5, "difficulty": 3, "episodes": [{"reward": 0.05}, {"reward": 0.10}]},  # too hard
+    ]
+    raw_path.write_text("\n".join(json.dumps(r) for r in raw_rows) + "\n", encoding="utf-8")
+
+    selected = mod.select_curriculum_tasks(raw_path)
+    assert selected == [("transformer_lora_edit", 3, 2)]
+
+    bumped = mod.select_curriculum_tasks(raw_path, bump_difficulty=True)
+    assert bumped == [("transformer_lora_edit", 3, 3)]

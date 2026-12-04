@@ -4,6 +4,7 @@
 model_name_or_path: thinkingmachines/Inkling-Small
 dataset: ./data/weightspacegym_sft.jsonl
 output_dir: ./checkpoints/inkling_small_wsp_sft_lora
+hub_model_id: WeightLabs/Inkling-Small-WSP-SFT-LoRA
 
 attn_implementation: sdpa
 pad_token: "<|unused|>"

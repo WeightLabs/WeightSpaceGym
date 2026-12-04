@@ -1,6 +1,9 @@
 # WeightSpaceGym
 
-Zero-contamination procedural RL environments for **Weight-Space Programming (WSP)**, built to post-train **`thinkingmachines/Inkling-Small`** on [Halo](https://github.com/whitecircle/halo).
+Zero-contamination procedural RL environments for **Weight-Space Programming (WSP)** by [WeightLabs](https://github.com/WeightLabs), built to post-train **`thinkingmachines/Inkling-Small`** on [Halo](https://github.com/whitecircle/halo).
+
+- **GitHub:** `https://github.com/WeightLabs/WeightSpaceGym`
+- **Hugging Face:** `WeightLabs/WeightSpaceGym-SFT`, `WeightLabs/WeightSpaceGym-GRPO`, `WeightLabs/Inkling-Small-WSP`
 
 ## Core Guarantees
 
@@ -18,6 +21,7 @@ Zero-contamination procedural RL environments for **Weight-Space Programming (WS
 | `stitch_and_compress` | Permuted network alignment (`stitch`) & covariance-weighted SVD (`compress`) | Re-basin matching / weighted optimal rank reduction |
 | `dynamics_control` | Closed-loop discrete feedback stabilization | Direct eigenvalue surgery on $(A + B K)$ without breaking nominal trajectories |
 | `compile_and_prove` | Exact piecewise-linear rule synthesis & Eckart-Young feasibility proofs | Analytical circuit synthesis + forward-free lower-bound certificates |
+| `transformer_lora_edit` | Attention head circuit repair & blind LoRA off-manifold spectral auditing | Localize attention head corruptions & isolate off-manifold trojan LoRA modes |
 
 ## Quickstart
 
@@ -26,6 +30,10 @@ pip install -e ".[dev,rollout]"
 weightspacegym list-families
 weightspacegym self-check --seeds 3
 python scripts/verify_zero_contamination.py
+
+# Parallel trajectory collection on Modal (text-only SFT & Offline GRPO)
+modal run modal_app.py
+python scripts/collect_modal.py --mode sft --model <teacher> --raw-out runs/sft_raw.jsonl --export-out data/weightspacegym_sft.jsonl
 ```
 
 See [halo_configs/](./halo_configs/) for `thinkingmachines/Inkling-Small` SFT and Offline GRPO configs and [modal_app.py](./modal_app.py) for serverless parallel sandboxes.

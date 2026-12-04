@@ -25,6 +25,10 @@ dev = [
 [project.scripts]
 weightspacegym = "weightspacegym.cli:main"
 
+[project.urls]
+Homepage = "https://github.com/WeightLabs/WeightSpaceGym"
+Repository = "https://github.com/WeightLabs/WeightSpaceGym"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

@@ -13,6 +13,7 @@ from .families import (
     DynamicsControlFamily,
     GaugeForensicsFamily,
     StitchAndCompressFamily,
+    TransformerLoraEditFamily,
 )
 from .rewards import compute_reward
 from .sandbox import SandboxRunResult, run_python_in_sandbox
@@ -25,6 +26,7 @@ FAMILIES: dict[str, BaseWSPFamily] = {
     StitchAndCompressFamily.name: StitchAndCompressFamily(),
     DynamicsControlFamily.name: DynamicsControlFamily(),
     CompileAndProveFamily.name: CompileAndProveFamily(),
+    TransformerLoraEditFamily.name: TransformerLoraEditFamily(),
 }
 
 
