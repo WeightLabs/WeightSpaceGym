@@ -10,9 +10,9 @@ CONFIG_URL="${HALO_CONFIG_URL:-https://raw.githubusercontent.com/WeightLabs/Weig
 MAX_STEPS="${MAX_STEPS:-5}"
 
 if [[ "$MAX_STEPS" == "0" || "$MAX_STEPS" == "full" ]]; then
-  TRAIN_CMD="PYTHONPATH=/tmp/halo PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/halo_sft.yaml --report_to none"
+  TRAIN_CMD="PYTHONPATH=/tmp/halo PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/halo_sft.yaml --report_to=none"
 else
-  TRAIN_CMD="PYTHONPATH=/tmp/halo PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/halo_sft.yaml --max_steps ${MAX_STEPS} --eval_strategy no --save_strategy steps --save_steps ${MAX_STEPS} --report_to none"
+  TRAIN_CMD="PYTHONPATH=/tmp/halo PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/halo_sft.yaml --max_steps=${MAX_STEPS} --eval_strategy=no --save_strategy=steps --save_steps=${MAX_STEPS} --report_to=none"
 fi
 
 REMOTE_SCRIPT=$(cat <<EOF
