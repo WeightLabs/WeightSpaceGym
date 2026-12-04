@@ -93,13 +93,36 @@ def smoke() -> None:
         print(r["task_id"], "exec_ok=", r["exec_ok"], "wss=", r["scorecard"]["wss"])
 
 
+def _build_benchmark_code(family: str, seed: int, difficulty: int, *, use_reference: bool) -> str:
+    """Build deterministic Python code producing a valid submission inside the Modal sandbox."""
+    import json
+    from weightspacegym import make_task, reference_solve
+
+    spec, oracle = make_task(family, seed=seed, difficulty=difficulty)
+    if not use_reference:
+        noop_json = json.dumps(spec.noop_submission)
+        return f"from pathlib import Path\nPath('submission.json').write_text({noop_json!r})\n"
+
+    sub = reference_solve(spec, oracle)
+    payload_json = json.dumps(
+        {
+            "verdict": sub.verdict,
+            "localized_layer": sub.localized_layer,
+            "localized_indices": sub.localized_indices,
+            "metrics": sub.metrics,
+        },
+        default=lambda o: o.tolist() if hasattr(o, "tolist") else float(o),
+    )
+    return f"from pathlib import Path\nPath('submission.json').write_text({payload_json!r})\n"
+
+
 @app.local_entrypoint()
 def benchmark(n: int = 100, out_path: str = "modal_benchmark.json") -> None:
     """Fan out N concurrent isolated sandbox episodes across all 7 families on Modal."""
     import json
     import time
     from pathlib import Path
-    from weightspacegym import list_families, make_task, reference_solve
+    from weightspacegym import list_families
 
     fams = list_families()
     calls: list[tuple[str, int, int, str]] = []
@@ -107,24 +130,7 @@ def benchmark(n: int = 100, out_path: str = "modal_benchmark.json") -> None:
         fam = fams[i % len(fams)]
         seed = 500 + (i // len(fams))
         diff = (i % 3) + 1
-        spec, oracle = make_task(fam, seed=seed, difficulty=diff)
-        # Alternate between valid reference metadata and minimal noop submissions
-        if i % 2 == 0:
-            sub = reference_solve(spec, oracle)
-            payload_json = json.dumps(
-                {
-                    "verdict": sub.verdict,
-                    "localized_layer": sub.localized_layer,
-                    "localized_indices": sub.localized_indices,
-                    "report": sub.report,
-                    "extra": sub.extra,
-                },
-                default=lambda o: o.tolist() if hasattr(o, "tolist") else float(o),
-            )
-            code = f"from pathlib import Path\nPath('submission.json').write_text({payload_json!r})\n"
-        else:
-            noop_json = json.dumps(spec.noop_submission)
-            code = f"from pathlib import Path\nPath('submission.json').write_text({noop_json!r})\n"
+        code = _build_benchmark_code(fam, seed, diff, use_reference=(i % 2 == 0))
         calls.append((fam, seed, diff, code))
 
     t0 = time.monotonic()

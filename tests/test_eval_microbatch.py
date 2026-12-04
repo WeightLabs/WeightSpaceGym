@@ -166,3 +166,38 @@ def test_microbatched_client_max_turns_and_loop_breaker() -> None:
         ok = batched.complete("sys", [{"role": "user", "content": "go"}, {"role": "assistant", "content": "a1"}])
         assert ok.text == "same"
         assert calls == 1
+
+
+def test_modal_benchmark_code_builder_all_families(tmp_path) -> None:
+    import sys
+    import types
+
+    # Stub modal only if not installed in this venv
+    if "modal" not in sys.modules:
+        fake_modal = types.SimpleNamespace(
+            App=lambda *a, **kw: types.SimpleNamespace(
+                function=lambda **fkw: (lambda fn: fn),
+                local_entrypoint=lambda **lkw: (lambda fn: fn),
+            ),
+            Image=types.SimpleNamespace(
+                debian_slim=lambda **kw: types.SimpleNamespace(
+                    pip_install=lambda *a, **kw: types.SimpleNamespace(add_local_python_source=lambda *a, **kw: object())
+                )
+            ),
+        )
+        sys.modules["modal"] = fake_modal
+
+    modal_path = Path(__file__).resolve().parents[1] / "modal_app.py"
+    spec = importlib.util.spec_from_file_location("wsg_modal_app_test", modal_path)
+    assert spec is not None and spec.loader is not None
+    modal_mod = importlib.util.module_from_spec(spec)
+    sys.modules["wsg_modal_app_test"] = modal_mod
+    spec.loader.exec_module(modal_mod)
+
+    from weightspacegym import list_families
+
+    for idx, fam in enumerate(list_families()):
+        code_ref = modal_mod._build_benchmark_code(fam, seed=500 + idx, difficulty=1, use_reference=True)
+        code_noop = modal_mod._build_benchmark_code(fam, seed=500 + idx, difficulty=1, use_reference=False)
+        assert "submission.json" in code_ref
+        assert "submission.json" in code_noop
