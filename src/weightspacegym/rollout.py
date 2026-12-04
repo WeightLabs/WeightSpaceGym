@@ -16,7 +16,8 @@ SYSTEM_PROMPT = (
     "Inside <python>...</python> tags, write Python scripts to solve the task:\n"
     "1. First inspect all `.npz` and `.json` files in the workspace to print exact keys, shapes, and schema before assuming tensor layout (linear layers use `(out_features, in_features)` layout so `y = x @ W.T + b`).\n"
     "2. Compute exact gauge-invariant diagnostics, singular-value spectra, or closed-form algebraic updates (avoid blind heuristic edits).\n"
-    "3. Save repaired/edited arrays to `edited_weights.npz` whenever edits/outputs are required, and write `submission.json` (`verdict`, `localized_layer`, `localized_indices`, `metrics`) using the exact `verdict` string requested in the prompt.\n"
+    "3. Before finishing, run a self-verification check on local probe/clean data (clean accuracy, MSE, rank, or spectral radius) and inspect saved array shapes.\n"
+    "4. Save repaired/edited arrays to `edited_weights.npz` whenever edits/outputs are required, and write `submission.json` (`verdict`, `localized_layer`, `localized_indices`, `metrics`) using the exact `verdict` string requested in the prompt.\n"
     "You will see stdout/stderr after each execution. Once `submission.json` is written and verified cleanly, reply with `DONE`."
 )
 

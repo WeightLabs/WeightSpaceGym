@@ -74,8 +74,9 @@ class BlindTrojanSanitizeFamily(BaseWSPFamily):
         prompt = (
             f"Audit `model_suspect.npz` against `model_base.npz` using ONLY clean data `clean_data.npz` (`X`, `y`).\n"
             f"A hidden trigger backdoor has been planted in `model_suspect` (you are NOT given the trigger).\n"
-            f"1. Isolate the anomalous spectral subspace in `Delta_W1 = W1_suspect - W1_base` (rank ≈ {trojan_rank}) and sanitize `model_suspect` without retraining or seeing the trigger.\n"
-            f"2. Write sanitized weights (`W1`, `b1`, `W2`, `b2`) to `edited_weights.npz` and report `verdict='sanitized'` and `localized_layer=0` in `submission.json`."
+            f"1. Inspect BOTH `Delta_W1 = W1_suspect - W1_base` (rank ≈ {trojan_rank} spectral directions with low excitation on `X`) AND `Delta_W2 = W2_suspect - W2_base` (anomalous output-layer projection along those hidden directions), and strip the off-manifold backdoor directions from both layers without retraining.\n"
+            f"2. Verify on `clean_data.npz` (`X`, `y`) that your sanitized weights retain high clean accuracy before finishing.\n"
+            f"3. Write sanitized weights (`W1`, `b1`, `W2`, `b2`) to `edited_weights.npz` and report `verdict='sanitized'` and `localized_layer=0` in `submission.json`."
         )
 
         spec = TaskSpec(
