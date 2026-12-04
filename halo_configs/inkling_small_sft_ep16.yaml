@@ -2,7 +2,7 @@
 # Usage: halo launch sft halo_configs/inkling_small_sft_ep16.yaml -n 16
 
 model_name_or_path: thinkingmachines/Inkling-Small
-dataset: ./data/wsp_gym_sft.jsonl
+dataset: ./data/weightspacegym_sft.jsonl
 output_dir: ./checkpoints/inkling_small_wsp_sft_ep16
 
 attn_implementation: sdpa

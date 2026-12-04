@@ -1,4 +1,4 @@
-"""Comprehensive end-to-end tests for wsp-gym procedural environments, sandbox, and Halo exporters."""
+"""Comprehensive end-to-end tests for WeightSpaceGym procedural environments, sandbox, and Halo exporters."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from wsp_gym import (
+from weightspacegym import (
     EpisodeResult,
     EpisodeSandbox,
     Scorecard,
@@ -23,7 +23,7 @@ from wsp_gym import (
     reference_solve,
     run_python_in_sandbox,
 )
-from wsp_gym.halo_export import export_offline_grpo_jsonl, export_sft_jsonl
+from weightspacegym.halo_export import export_offline_grpo_jsonl, export_sft_jsonl
 
 
 def test_list_families_and_deterministic_generation():

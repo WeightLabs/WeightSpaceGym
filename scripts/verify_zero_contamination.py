@@ -1,4 +1,4 @@
-"""Verify wsp-gym contains zero WeightSpaceBench V1.0 model IDs, prompts, or canary strings."""
+"""Verify WeightSpaceGym contains zero WeightSpaceBench V1.0 model IDs, prompts, or canary strings."""
 
 from __future__ import annotations
 

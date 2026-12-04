@@ -1,8 +1,8 @@
-# Halo Cold-Start SFT (LoRA) for thinkingmachines/Inkling-Small on text-only wsp-gym traces
+# Halo Cold-Start SFT (LoRA) for thinkingmachines/Inkling-Small on text-only WeightSpaceGym traces
 # Usage: halo launch sft halo_configs/inkling_small_sft_lora.yaml -n 8
 
 model_name_or_path: thinkingmachines/Inkling-Small
-dataset: ./data/wsp_gym_sft.jsonl
+dataset: ./data/weightspacegym_sft.jsonl
 output_dir: ./checkpoints/inkling_small_wsp_sft_lora
 
 attn_implementation: sdpa

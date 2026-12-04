@@ -1,10 +1,10 @@
-# wsp-gym
+# WeightSpaceGym
 
 Zero-contamination procedural RL environments for **Weight-Space Programming (WSP)**, built to post-train **`thinkingmachines/Inkling-Small`** on [Halo](https://github.com/whitecircle/halo).
 
 ## Core Guarantees
 
-1. **Zero benchmark contamination:** `wsp-gym` generates fresh synthetic neural architectures, weight symmetries, trojan subspaces, dynamical controllers, and circuit proofs deterministically from `(family, seed, difficulty)`. It never touches any checkpoint, prompt, or task from WeightSpaceBench V1.0.
+1. **Zero benchmark contamination:** `WeightSpaceGym` generates fresh synthetic neural architectures, weight symmetries, trojan subspaces, dynamical controllers, and circuit proofs deterministically from `(family, seed, difficulty)`. It never touches any checkpoint, prompt, or task from WeightSpaceBench V1.0.
 2. **Sub-second CPU verification:** Every environment grades trajectories in pure NumPy + SafeTensors (`< 1 s` per episode) so Modal sandboxes can verify thousands of GRPO rollouts in minutes.
 3. **Halo Inkling-ready export:** Exports text-only multi-turn SFT chat rows (`packing: false` compatible) and grouped Offline GRPO datasets (`prompt`, `completions`, `rewards`) tuned for Inkling-Small's `use_chunked_grpo_logprobs` head transform.
 
@@ -23,8 +23,8 @@ Zero-contamination procedural RL environments for **Weight-Space Programming (WS
 
 ```bash
 pip install -e ".[dev,rollout]"
-wsp-gym list-families
-wsp-gym self-check --seeds 3
+weightspacegym list-families
+weightspacegym self-check --seeds 3
 python scripts/verify_zero_contamination.py
 ```
 

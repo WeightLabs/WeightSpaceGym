@@ -1,4 +1,4 @@
-"""Data structures and scorecard types for wsp-gym."""
+"""Data structures and scorecard types for WeightSpaceGym."""
 
 from __future__ import annotations
 

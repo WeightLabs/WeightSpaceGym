@@ -1,4 +1,4 @@
-"""Task registry and split generators for wsp-gym."""
+"""Task registry and split generators for WeightSpaceGym."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def list_families() -> list[str]:
 
 def get_family(name: str) -> BaseWSPFamily:
     if name not in FAMILIES:
-        raise KeyError(f"Unknown wsp-gym family {name!r}; available: {list_families()}")
+        raise KeyError(f"Unknown WeightSpaceGym family {name!r}; available: {list_families()}")
     return FAMILIES[name]
 
 

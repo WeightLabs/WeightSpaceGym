@@ -1,4 +1,4 @@
-"""Command-line interface for wsp-gym."""
+"""Command-line interface for WeightSpaceGym."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def _cmd_self_check(seeds: int, difficulty: int) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="wsp-gym")
+    ap = argparse.ArgumentParser(prog="weightspacegym")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("list-families", help="List available procedural WSP task families.")

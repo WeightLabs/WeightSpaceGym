@@ -1,4 +1,4 @@
-"""Modal serverless sandbox runner for high-throughput parallel wsp-gym rollouts and grading."""
+"""Modal serverless sandbox runner for high-throughput parallel WeightSpaceGym rollouts and grading."""
 
 from __future__ import annotations
 
@@ -6,12 +6,12 @@ from typing import Any
 
 import modal
 
-app = modal.App("wsp-gym-runner")
+app = modal.App("weightspacegym-runner")
 
 image = (
     modal.Image.debian_slim(python_version="3.11")
     .pip_install("numpy>=2.0", "safetensors>=0.4", "httpx>=0.27", "openai>=1.50")
-    .add_local_python_source("wsp_gym")
+    .add_local_python_source("weightspacegym")
 )
 
 
@@ -24,7 +24,7 @@ def grade_code_episode(
     regime: str = "open",
 ) -> dict[str, Any]:
     """Execute untrusted candidate Python code against a synthetic task in an isolated Modal container."""
-    from wsp_gym import evaluate_code_in_sandbox, make_task
+    from weightspacegym import evaluate_code_in_sandbox, make_task
 
     spec, oracle = make_task(family, seed=seed, difficulty=difficulty, regime=regime)  # type: ignore[arg-type]
     res, scorecard, reward = evaluate_code_in_sandbox(spec, oracle, code, timeout_s=15.0)
@@ -54,7 +54,7 @@ def rollout_group_remote(
     """Collect and grade G parallel multi-turn trajectories inside Modal."""
     import asyncio
     from openai import AsyncOpenAI
-    from wsp_gym.rollout import run_rollout_group
+    from weightspacegym.rollout import run_rollout_group
 
     async def _go():
         client = AsyncOpenAI(base_url=base_url, api_key=api_key)
@@ -78,7 +78,7 @@ def rollout_group_remote(
 @app.local_entrypoint()
 def smoke() -> None:
     """Quick parallel smoke verification across all 6 families on Modal."""
-    from wsp_gym import list_families, make_task
+    from weightspacegym import list_families, make_task
 
     fams = list_families()
     calls = []

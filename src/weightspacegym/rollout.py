@@ -1,4 +1,4 @@
-"""Multi-turn rollout collector using OpenAI-compatible inference + isolated wsp-gym sandboxes."""
+"""Multi-turn rollout collector using OpenAI-compatible inference + isolated WeightSpaceGym sandboxes."""
 
 from __future__ import annotations
 

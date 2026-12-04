@@ -1,10 +1,10 @@
-# Halo Iterative Offline GRPO (LoRA) for thinkingmachines/Inkling-Small on wsp-gym rollouts
+# Halo Iterative Offline GRPO (LoRA) for thinkingmachines/Inkling-Small on WeightSpaceGym rollouts
 # Online/Async GRPO refuses Inkling due to weight_sync_refusal; Offline GRPO runs cleanly with
 # Inkling's declared head transform via use_chunked_grpo_logprobs: true.
 # Usage: halo launch grpo/offline halo_configs/inkling_small_offline_grpo_lora.yaml -n 8
 
 model_name_or_path: ./checkpoints/inkling_small_wsp_sft_merged
-dataset: ./data/wsp_gym_grpo_round1.jsonl
+dataset: ./data/weightspacegym_grpo_round1.jsonl
 output_dir: ./checkpoints/inkling_small_wsp_grpo_r1
 
 attn_implementation: sdpa

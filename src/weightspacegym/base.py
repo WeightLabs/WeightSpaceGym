@@ -15,7 +15,7 @@ def _clamp01(x: float) -> float:
 
 
 class BaseWSPFamily(ABC):
-    """Interface implemented by every procedural RL environment family in wsp-gym."""
+    """Interface implemented by every procedural RL environment family in WeightSpaceGym."""
 
     name: str
     supported_regimes: tuple[Regime, ...] = ("open", "interp", "weights")

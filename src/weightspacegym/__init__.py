@@ -1,4 +1,4 @@
-"""wsp-gym: Zero-contamination procedural RL environment suite for Weight-Space Programming."""
+"""WeightSpaceGym: Zero-contamination procedural RL environment suite for Weight-Space Programming."""
 
 from .registry import (
     evaluate_code_in_sandbox,

@@ -1,4 +1,4 @@
-"""Isolated Python execution sandbox for wsp-gym rollouts."""
+"""Isolated Python execution sandbox for WeightSpaceGym rollouts."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ class EpisodeSandbox:
     def __init__(self, spec: TaskSpec, timeout_s: float = 15.0) -> None:
         self.spec = spec
         self.timeout_s = timeout_s
-        self._tmp = tempfile.TemporaryDirectory(prefix="wsp_gym_")
+        self._tmp = tempfile.TemporaryDirectory(prefix="weightspacegym_")
         self.workdir = Path(self._tmp.name)
         materialize_workspace(spec, self.workdir)
 
