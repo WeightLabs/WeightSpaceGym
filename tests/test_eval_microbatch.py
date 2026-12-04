@@ -116,3 +116,53 @@ def test_stitch_and_compress_invalid_shape_grades_zero() -> None:
     sc = grade_submission(oracle, bad)
     assert sc.wss == 0.0
     assert sc.details.get("error") == "invalid_stitched_weight_shape"
+
+
+def test_microbatched_client_max_turns_and_loop_breaker() -> None:
+    mod = _load_eval_module()
+    calls = 0
+
+    class CountingBase:
+        model = "counting"
+
+        def complete_batch(self, requests, *, max_tokens=None, temperature=None):
+            nonlocal calls
+            calls += 1
+            return [
+                mod.LocalCompletion(
+                    text="same",
+                    tokens_in=1,
+                    tokens_out=1,
+                    stop_reason="stop",
+                    model=self.model,
+                )
+                for _ in requests
+            ]
+
+    with mod.MicroBatchedClient(CountingBase(), max_batch=4, wait_s=0.05, max_turns=3, break_repeat_loops=True) as batched:
+        # Repeat-loop breaker fires when last two assistant messages match
+        loop_msgs = [
+            {"role": "user", "content": "u1"},
+            {"role": "assistant", "content": "  repeated reply  "},
+            {"role": "user", "content": "u2"},
+            {"role": "assistant", "content": "repeated reply"},
+            {"role": "user", "content": "u3"},
+        ]
+        comp_loop = batched.complete("sys", loop_msgs)
+        assert comp_loop.text == '{"type": "finish"}'
+        assert calls == 0
+
+        # Max-turns breaker fires when assistant message count >= max_turns (3)
+        max_turn_msgs = [
+            {"role": "assistant", "content": "a1"},
+            {"role": "assistant", "content": "a2"},
+            {"role": "assistant", "content": "a3"},
+        ]
+        comp_max = batched.complete("sys", max_turn_msgs)
+        assert comp_max.text == '{"type": "finish"}'
+        assert calls == 0
+
+        # Normal non-repeating message under max_turns still hits base client
+        ok = batched.complete("sys", [{"role": "user", "content": "go"}, {"role": "assistant", "content": "a1"}])
+        assert ok.text == "same"
+        assert calls == 1

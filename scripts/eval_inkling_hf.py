@@ -245,11 +245,21 @@ class InklingLocalClient:
 class MicroBatchedClient:
     """Thread-safe micro-batcher coalescing concurrent `complete()` calls into `complete_batch()`."""
 
-    def __init__(self, base_client: Any, *, max_batch: int = 6, wait_s: float = 0.15) -> None:
+    def __init__(
+        self,
+        base_client: Any,
+        *,
+        max_batch: int = 6,
+        wait_s: float = 0.15,
+        max_turns: int | None = None,
+        break_repeat_loops: bool = False,
+    ) -> None:
         self._base = base_client
         self.model = getattr(base_client, "model", "")
         self._max_batch = max(1, int(max_batch))
         self._wait_s = max(0.0, float(wait_s))
+        self._max_turns = max_turns
+        self._break_repeat_loops = break_repeat_loops
         self._queue: queue.Queue[tuple[str, list[dict[str, str]], int | None, float | None, concurrent.futures.Future[LocalCompletion]] | None] = queue.Queue()
         self._closed = False
         self._thread = threading.Thread(target=self._worker_loop, name="MicroBatchedClient", daemon=True)
@@ -309,6 +319,23 @@ class MicroBatchedClient:
     ) -> LocalCompletion:
         if self._closed:
             raise RuntimeError("MicroBatchedClient is closed")
+        assistant_msgs = [m.get("content", "") for m in messages if m.get("role") == "assistant"]
+        if self._max_turns is not None and len(assistant_msgs) >= self._max_turns:
+            return LocalCompletion(
+                text='{"type": "finish"}',
+                tokens_in=0,
+                tokens_out=4,
+                stop_reason="stop",
+                model=self.model,
+            )
+        if self._break_repeat_loops and len(assistant_msgs) >= 2 and assistant_msgs[-1].strip() == assistant_msgs[-2].strip():
+            return LocalCompletion(
+                text='{"type": "finish"}',
+                tokens_in=0,
+                tokens_out=4,
+                stop_reason="stop",
+                model=self.model,
+            )
         fut: concurrent.futures.Future[LocalCompletion] = concurrent.futures.Future()
         self._queue.put((system, messages, max_tokens, temperature, fut))
         return fut.result()
@@ -333,8 +360,11 @@ def load_inkling_and_adapter(
     base_model: str,
     adapter_repo: str | None,
     adapter_subfolder: str | None,
+    *,
+    base_adapter_repo: str | None = None,
+    base_adapter_subfolder: str | None = None,
 ) -> tuple[Any, Any]:
-    """Load Inkling-2-Mini once in bf16 on CUDA and optionally attach a PEFT LoRA adapter."""
+    """Load Inkling-2-Mini once in bf16 on CUDA, optionally merge a base LoRA, and attach a PEFT LoRA adapter."""
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -355,6 +385,16 @@ def load_inkling_and_adapter(
         model = loader_cls.from_pretrained(base_model, torch_dtype=torch.bfloat16, device_map="cuda")
     except Exception:
         model = AutoModelForCausalLM.from_pretrained(base_model, torch_dtype=torch.bfloat16, device_map="cuda")
+
+    if base_adapter_repo:
+        from peft import PeftModel
+
+        bkw: dict[str, Any] = {}
+        if base_adapter_subfolder:
+            bkw["subfolder"] = base_adapter_subfolder
+        base_peft = PeftModel.from_pretrained(model, base_adapter_repo, **bkw)
+        model = base_peft.merge_and_unload()
+        print(f"Merged base adapter={base_adapter_repo}/{base_adapter_subfolder}", flush=True)
 
     if adapter_repo:
         from peft import PeftModel
@@ -669,6 +709,7 @@ def run_eval_wsb(
     max_tokens: int,
     reasoning_effort: str,
     wsb_workers: int = 6,
+    wsb_max_turns: int | None = 8,
     selected_variants: list[str] | None = None,
     upload_repo: str | None = None,
     upload_prefix: str | None = None,
@@ -719,7 +760,13 @@ def run_eval_wsb(
             reasoning_effort=reasoning_effort,
         )
         effective_workers = max(1, int(wsb_workers))
-        with MicroBatchedClient(client, max_batch=effective_workers, wait_s=0.15) as batched_client:
+        with MicroBatchedClient(
+            client,
+            max_batch=effective_workers,
+            wait_s=0.15,
+            max_turns=wsb_max_turns,
+            break_repeat_loops=True,
+        ) as batched_client:
             wsb_runner.run_suite(
                 entries,
                 mode=wsb_mode,
@@ -836,6 +883,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Evaluate Inkling-2-Mini (+ LoRA) or collect Offline GRPO rollouts on 1 GPU.")
     ap.add_argument("--mode", choices=("eval-gym", "eval-wsb", "eval-all", "grpo-rollouts"), required=True)
     ap.add_argument("--base-model", default="thinkingmachines/Inkling-2-Mini")
+    ap.add_argument("--base-adapter-repo", default="", help="Optional SFT PEFT adapter to merge before attaching --adapter-repo.")
+    ap.add_argument("--base-adapter-subfolder", default="", help="Optional subfolder under --base-adapter-repo.")
     ap.add_argument("--adapter-repo", default="WeightLabs/Inkling-2-Mini-WSP-SFT-LoRA")
     ap.add_argument("--adapter-subfolder", default="checkpoint-48")
     ap.add_argument("--no-adapter", action="store_true", help="Evaluate base model only.")
@@ -849,6 +898,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wsb-mode", choices=("open", "interp", "weights"), default="open")
     ap.add_argument("--wsb-max-tasks", type=int, default=10)
     ap.add_argument("--wsb-workers", type=int, default=6)
+    ap.add_argument("--wsb-max-turns", type=int, default=8)
     ap.add_argument("--group-size", type=int, default=6)
     ap.add_argument("--batch-size", type=int, default=14)
     ap.add_argument("--temperature", type=float, default=0.0)
@@ -862,7 +912,15 @@ def main(argv: list[str] | None = None) -> int:
 
     adapter_repo = None if args.no_adapter else args.adapter_repo
     adapter_sub = None if args.no_adapter else args.adapter_subfolder
-    model, tokenizer = load_inkling_and_adapter(args.base_model, adapter_repo, adapter_sub)
+    base_adapter_repo = args.base_adapter_repo.strip() or None
+    base_adapter_sub = args.base_adapter_subfolder.strip() or None
+    model, tokenizer = load_inkling_and_adapter(
+        args.base_model,
+        adapter_repo,
+        adapter_sub,
+        base_adapter_repo=base_adapter_repo,
+        base_adapter_subfolder=base_adapter_sub,
+    )
     base_label = args.base_model
     sft_label = f"{args.adapter_repo}/{args.adapter_subfolder}"
 
@@ -903,6 +961,7 @@ def main(argv: list[str] | None = None) -> int:
             max_tokens=args.max_tokens,
             reasoning_effort=args.reasoning_effort,
             wsb_workers=args.wsb_workers,
+            wsb_max_turns=args.wsb_max_turns,
             selected_variants=args.variants,
             upload_repo=args.upload_repo,
             upload_prefix=args.upload_prefix,
