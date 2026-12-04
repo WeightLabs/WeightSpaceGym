@@ -3,7 +3,7 @@
 # Launch a detached Halo Inkling-2-Mini SFT run (smoke test or full SFT) on Hugging Face Jobs.
 set -euo pipefail
 
-FLAVOR="${HF_FLAVOR:-h100}"
+FLAVOR="${HF_FLAVOR:-h200}"
 TIMEOUT="${HF_TIMEOUT:-45m}"
 IMAGE="${HALO_IMAGE:-public.ecr.aws/whitecircle/halo:hopper-1.3.0}"
 CONFIG_URL="${HALO_CONFIG_URL:-https://raw.githubusercontent.com/WeightLabs/WeightSpaceGym/main/halo_configs/inkling2_mini_sft_1gpu_lora.yaml}"
