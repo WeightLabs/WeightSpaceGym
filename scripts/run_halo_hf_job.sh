@@ -8,6 +8,7 @@ TIMEOUT="${HF_TIMEOUT:-45m}"
 IMAGE="${HALO_IMAGE:-public.ecr.aws/whitecircle/halo:hopper-1.3.0}"
 CONFIG_URL="${HALO_CONFIG_URL:-https://raw.githubusercontent.com/WeightLabs/WeightSpaceGym/main/halo_configs/inkling2_mini_sft_1gpu_lora.yaml}"
 MAX_STEPS="${MAX_STEPS:-5}"
+PUSH_REPO="${PUSH_REPO:-}"
 
 if [[ "$MAX_STEPS" == "0" || "$MAX_STEPS" == "full" ]]; then
   TRAIN_CMD="PYTHONPATH=/tmp/halo PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/halo_sft.yaml --report_to=none"
@@ -24,7 +25,9 @@ cd /tmp/halo
 curl -fsSL "${CONFIG_URL}" -o /tmp/halo_sft.yaml
 ${TRAIN_CMD}
 ls -lh checkpoints/inkling2-mini-wsp-sft-lora || true
-python -c "import torch; print('cuda max_mem_allocated GiB:', torch.cuda.max_memory_allocated() / 1024**3 if torch.cuda.is_available() else 0)"
+if [[ -n "${PUSH_REPO}" ]]; then
+  python -c 'import os; from huggingface_hub import HfApi; api = HfApi(token=os.environ["HF_TOKEN"]); api.create_repo("${PUSH_REPO}", repo_type="model", private=True, exist_ok=True); api.upload_folder(folder_path="checkpoints/inkling2-mini-wsp-sft-lora", repo_id="${PUSH_REPO}", repo_type="model"); print("Uploaded checkpoint folder to ${PUSH_REPO}")'
+fi
 EOF
 )
 
