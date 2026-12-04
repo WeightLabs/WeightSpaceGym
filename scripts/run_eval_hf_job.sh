@@ -6,8 +6,9 @@ set -euo pipefail
 FLAVOR="${HF_FLAVOR:-h200}"
 TIMEOUT="${HF_TIMEOUT:-90m}"
 IMAGE="${HALO_IMAGE:-public.ecr.aws/whitecircle/halo:hopper-1.3.0}"
-MODE="${EVAL_MODE:-eval-all}"
+MODE="${EVAL_MODE:-eval-gym}"
 UPLOAD_PREFIX="${UPLOAD_PREFIX:-base_vs_sft_r1}"
+WSB_HF_REPO="${WSB_HF_REPO:-WeightLabs/WeightSpaceGym-EvalLogs}"
 EXTRA_ARGS="${EVAL_EXTRA_ARGS:-}"
 
 REMOTE_SCRIPT=$(cat <<EOF
@@ -16,7 +17,7 @@ nvidia-smi
 rm -rf /tmp/WeightSpaceGym /tmp/WeightSpaceBench /tmp/wsg_eval_out
 git clone --depth 1 https://github.com/WeightLabs/WeightSpaceGym.git /tmp/WeightSpaceGym
 if [[ "${MODE}" == "eval-wsb" || "${MODE}" == "eval-all" ]]; then
-  git clone --depth 1 https://github.com/WeightLabs/WeightSpaceBench.git /tmp/WeightSpaceBench
+  python -c 'import os, tarfile; from huggingface_hub import hf_hub_download; p = hf_hub_download("${WSB_HF_REPO}", "harness/wsb_v1_code.tar.gz", repo_type="dataset", token=os.environ["HF_TOKEN"]); tarfile.open(p, "r:gz").extractall("/tmp")'
   PYTHONPATH=/tmp/WeightSpaceBench python /tmp/WeightSpaceBench/scripts/fetch_assets.py --suite compile
   PYTHONPATH=/tmp/WeightSpaceBench python /tmp/WeightSpaceBench/scripts/fetch_assets.py --suite control
 fi
