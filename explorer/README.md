@@ -1,8 +1,8 @@
 ---
 title: Inkling-2-Mini-WSP Trajectory Explorer
 emoji: 🔬
-colorFrom: indigo
-colorTo: blue
+colorFrom: gray
+colorTo: red
 sdk: static
 app_file: index.html
 license: apache-2.0
