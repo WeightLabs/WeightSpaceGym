@@ -1,10 +1,10 @@
 # Copyright 2026 WeightLabs. Licensed under the Apache License, Version 2.0.
-"""Single-GPU Inkling-2-Mini (+ LoRA) evaluator and Offline GRPO collector for Hugging Face Jobs."""
+"""Single-GPU batched Inkling-2-Mini (+ LoRA) evaluator and Offline GRPO collector for Hugging Face Jobs."""
 
 from __future__ import annotations
 
 import argparse
-import asyncio
+import contextlib
 import importlib.util
 import json
 import os
@@ -18,8 +18,11 @@ from types import SimpleNamespace
 from typing import Any
 
 from weightspacegym.halo_export import export_offline_grpo_jsonl
-from weightspacegym.registry import list_families
-from weightspacegym.rollout import run_rollout_group, run_single_episode
+from weightspacegym.registry import grade_submission, list_families, make_task
+from weightspacegym.rewards import compute_reward, score_trajectory_whitecircle
+from weightspacegym.rollout import SYSTEM_PROMPT, extract_python_block
+from weightspacegym.sandbox import EpisodeSandbox
+from weightspacegym.types import EpisodeResult, Submission
 
 _CONTENT_TEXT_RE = re.compile(
     r"<\|content_text\|>(.*?)(?=<\|end_message\|>|<\|content_model_end_sampling\|>|<\|message_|\Z)",
@@ -54,7 +57,7 @@ class LocalCompletion:
 
 
 class _ChatCompletionsAdapter:
-    """Async adapter mimicking OpenAI `client.chat.completions.create` for `weightspacegym.rollout`."""
+    """Async adapter mimicking OpenAI `client.chat.completions.create` for compatibility."""
 
     def __init__(self, parent: InklingLocalClient) -> None:
         self._parent = parent
@@ -65,19 +68,14 @@ class _ChatCompletionsAdapter:
         model: str,
         messages: list[dict[str, str]],
         temperature: float = 0.0,
-        max_tokens: int = 2048,
+        max_tokens: int = 1024,
     ) -> Any:
         sys_msg = ""
         convo = list(messages)
         if convo and convo[0].get("role") == "system":
             sys_msg = convo[0].get("content", "")
             convo = convo[1:]
-        comp = self._parent.complete(
-            sys_msg,
-            convo,
-            max_tokens=max_tokens,
-            temperature=temperature,
-        )
+        comp = self._parent.complete(sys_msg, convo, max_tokens=max_tokens, temperature=temperature)
         return SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content=comp.text))],
             model=comp.model,
@@ -90,7 +88,7 @@ class _ChatNamespace:
 
 
 class InklingLocalClient:
-    """Single-GPU HF Transformers + PEFT client supporting adapter toggle for Base vs. SFT eval."""
+    """Single-GPU HF Transformers + PEFT client supporting batched generation and adapter toggling."""
 
     def __init__(
         self,
@@ -99,8 +97,9 @@ class InklingLocalClient:
         *,
         model_label: str,
         use_adapter: bool = True,
-        default_max_tokens: int = 2048,
+        default_max_tokens: int = 1024,
         default_temperature: float = 0.0,
+        reasoning_effort: str = "none",
     ) -> None:
         self.hf_model = model
         self.tokenizer = tokenizer
@@ -108,6 +107,7 @@ class InklingLocalClient:
         self.use_adapter = use_adapter
         self.default_max_tokens = default_max_tokens
         self.default_temperature = default_temperature
+        self.reasoning_effort = reasoning_effort
         self.chat = _ChatNamespace(self)
 
         eos_ids = []
@@ -122,24 +122,41 @@ class InklingLocalClient:
             pad_id = tokenizer.convert_tokens_to_ids("<|endoftext|>")
         self.pad_token_id = pad_id
 
-    def complete(
-        self,
-        system: str,
-        messages: list[dict[str, str]],
-        *,
-        max_tokens: int | None = None,
-        temperature: float | None = None,
-    ) -> LocalCompletion:
-        import torch
-
+    def _format_prompt(self, system: str, messages: list[dict[str, str]]) -> str:
         full_msgs: list[dict[str, str]] = []
         if system:
             full_msgs.append({"role": "system", "content": system})
         for m in messages:
             full_msgs.append({"role": str(m["role"]), "content": str(m.get("content", ""))})
+        try:
+            return self.tokenizer.apply_chat_template(
+                full_msgs, tokenize=False, reasoning_effort=self.reasoning_effort
+            )
+        except TypeError:
+            return self.tokenizer.apply_chat_template(full_msgs, tokenize=False)
 
-        prompt_text = self.tokenizer.apply_chat_template(full_msgs, tokenize=False)
-        enc = self.tokenizer(prompt_text, return_tensors="pt", add_special_tokens=False)
+    def complete_batch(
+        self,
+        requests: list[tuple[str, list[dict[str, str]]]],
+        *,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+    ) -> list[LocalCompletion]:
+        import torch
+
+        if not requests:
+            return []
+
+        prompt_texts = [self._format_prompt(sys_msg, msgs) for sys_msg, msgs in requests]
+        self.tokenizer.padding_side = "left"
+        enc = self.tokenizer(
+            prompt_texts,
+            padding=True,
+            truncation=True,
+            max_length=6144,
+            return_tensors="pt",
+            add_special_tokens=False,
+        )
         input_ids = enc["input_ids"].to(self.hf_model.device)
         attention_mask = enc.get("attention_mask")
         if attention_mask is not None:
@@ -170,19 +187,53 @@ class InklingLocalClient:
                 out_ids = self.hf_model.generate(**gen_kwargs)
         latency = time.monotonic() - t0
 
-        prompt_len = int(input_ids.shape[-1])
-        gen_seq = out_ids[0][prompt_len:]
-        raw_text = self.tokenizer.decode(gen_seq, skip_special_tokens=False)
-        cleaned = extract_inkling_assistant_text(raw_text)
-        stop_reason = "length" if int(gen_seq.shape[-1]) >= max_new else "stop"
-        return LocalCompletion(
-            text=cleaned,
-            tokens_in=prompt_len,
-            tokens_out=int(gen_seq.shape[-1]),
-            stop_reason=stop_reason,
-            model=self.model,
-            latency_s=latency,
+        padded_prompt_len = int(input_ids.shape[1])
+        stop_set = set(self.eos_token_ids or [])
+        if self.pad_token_id is not None:
+            stop_set.add(int(self.pad_token_id))
+
+        results: list[LocalCompletion] = []
+        gen_counts: list[int] = []
+        for idx in range(len(requests)):
+            seq = out_ids[idx, padded_prompt_len:].tolist()
+            cut = len(seq)
+            for pos, tok_id in enumerate(seq):
+                if tok_id in stop_set:
+                    cut = pos + 1
+                    break
+            real_seq = seq[:cut]
+            gen_counts.append(len(real_seq))
+            raw_text = self.tokenizer.decode(real_seq, skip_special_tokens=False)
+            cleaned = extract_inkling_assistant_text(raw_text)
+            tok_in = int(attention_mask[idx].sum().item()) if attention_mask is not None else padded_prompt_len
+            stop_reason = "length" if len(real_seq) >= max_new else "stop"
+            results.append(
+                LocalCompletion(
+                    text=cleaned,
+                    tokens_in=tok_in,
+                    tokens_out=len(real_seq),
+                    stop_reason=stop_reason,
+                    model=self.model,
+                    latency_s=latency,
+                )
+            )
+        mean_tok = sum(gen_counts) / max(1, len(gen_counts))
+        print(
+            f"[gen] batch={len(requests)} prompt_max={padded_prompt_len} "
+            f"gen_tokens_mean={mean_tok:.1f} wall_s={latency:.2f}",
+            flush=True,
         )
+        return results
+
+    def complete(
+        self,
+        system: str,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+    ) -> LocalCompletion:
+        return self.complete_batch([(system, messages)], max_tokens=max_tokens, temperature=temperature)[0]
 
 
 def load_inkling_and_adapter(
@@ -244,6 +295,124 @@ def _upload_outputs(repo_id: str | None, local_dir: Path, prefix_in_repo: str) -
     print(f"Uploaded {local_dir} -> https://huggingface.co/datasets/{repo_id}/tree/main/{prefix_in_repo}", flush=True)
 
 
+def _upload_file(repo_id: str | None, local_file: Path, path_in_repo: str) -> None:
+    if not repo_id or not local_file.exists():
+        return
+    token = os.environ.get("HF_TOKEN")
+    if not token:
+        print("Warning: HF_TOKEN missing; skipping HF file upload.", flush=True)
+        return
+    from huggingface_hub import HfApi
+
+    api = HfApi(token=token)
+    api.create_repo(repo_id, repo_type="dataset", private=True, exist_ok=True)
+    api.upload_file(
+        path_or_fileobj=str(local_file),
+        path_in_repo=path_in_repo,
+        repo_id=repo_id,
+        repo_type="dataset",
+    )
+    print(f"Uploaded {local_file} -> https://huggingface.co/datasets/{repo_id}/blob/main/{path_in_repo}", flush=True)
+
+
+def _run_batched_episodes(
+    client: InklingLocalClient,
+    episode_specs: list[tuple[str, int, int]],
+    *,
+    batch_size: int,
+    max_turns: int,
+    max_tokens: int,
+    temperature: float,
+    use_whitecircle: bool,
+) -> list[tuple[list[dict[str, str]], EpisodeResult]]:
+    """Execute multiple WeightSpaceGym multi-turn episodes in lockstep GPU batches."""
+    all_out: list[tuple[list[dict[str, str]], EpisodeResult]] = []
+    step = max(1, batch_size)
+    for start in range(0, len(episode_specs), step):
+        chunk = episode_specs[start : start + step]
+        with contextlib.ExitStack() as stack:
+            states: list[dict[str, Any]] = []
+            for fam, seed, diff in chunk:
+                spec, oracle = make_task(fam, seed=seed, difficulty=diff, regime="open")
+                sb = stack.enter_context(EpisodeSandbox(spec))
+                prompt_msgs = [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": spec.prompt},
+                ]
+                states.append(
+                    {
+                        "family": fam,
+                        "seed": seed,
+                        "difficulty": diff,
+                        "spec": spec,
+                        "oracle": oracle,
+                        "sb": sb,
+                        "prompt_msgs": prompt_msgs,
+                        "convo_msgs": [{"role": "user", "content": spec.prompt}],
+                        "completion_msgs": [],
+                        "last_exec_ok": False,
+                        "done": False,
+                    }
+                )
+
+            for _turn in range(max_turns):
+                active = [st for st in states if not st["done"]]
+                if not active:
+                    break
+                requests = [(SYSTEM_PROMPT, st["convo_msgs"]) for st in active]
+                completions = client.complete_batch(
+                    requests, max_tokens=max_tokens, temperature=temperature
+                )
+                for st, comp in zip(active, completions):
+                    assistant_text = comp.text
+                    msg_a = {"role": "assistant", "content": assistant_text}
+                    st["convo_msgs"].append(msg_a)
+                    st["completion_msgs"].append(msg_a)
+
+                    code = extract_python_block(assistant_text)
+                    if code is None:
+                        if "DONE" in assistant_text.upper() or st["sb"].finalize()[1]:
+                            st["done"] = True
+                            continue
+                        obs = "No <python>...</python> block found. Emit Python code to inspect files and write submission.json."
+                    else:
+                        res = st["sb"].run_code(code)
+                        st["last_exec_ok"] = res.exec_ok
+                        obs = (
+                            f"[exec_ok={res.exec_ok} format_ok={res.format_ok} wall_ms={res.wall_ms}]\n"
+                            f"STDOUT:\n{res.stdout or '(empty)'}\nSTDERR:\n{res.stderr or '(empty)'}"
+                        )
+                    msg_u = {"role": "user", "content": obs}
+                    st["convo_msgs"].append(msg_u)
+                    st["completion_msgs"].append(msg_u)
+
+            for st in states:
+                sub, format_ok = st["sb"].finalize()
+                sc = grade_submission(st["oracle"], sub if sub is not None else Submission())
+                proc = (
+                    score_trajectory_whitecircle(st["spec"].prompt, st["completion_msgs"])
+                    if use_whitecircle
+                    else None
+                )
+                reward = compute_reward(
+                    sc, exec_ok=st["last_exec_ok"], format_ok=format_ok, process_score=proc
+                )
+                ep = EpisodeResult(
+                    task_id=st["spec"].task_id,
+                    family=st["family"],
+                    seed=st["seed"],
+                    difficulty=st["difficulty"],
+                    messages=st["completion_msgs"],
+                    scorecard=sc,
+                    exec_ok=st["last_exec_ok"],
+                    format_ok=format_ok,
+                    reward=reward,
+                    process_score=proc,
+                )
+                all_out.append((st["prompt_msgs"], ep))
+    return all_out
+
+
 def run_eval_gym(
     model: Any,
     tokenizer: Any,
@@ -256,10 +425,12 @@ def run_eval_gym(
     difficulties: list[int],
     families: list[str],
     has_adapter: bool,
+    batch_size: int,
     temperature: float,
     max_tokens: int,
+    reasoning_effort: str,
 ) -> dict[str, Any]:
-    """Run Base vs. SFT on unseen WeightSpaceGym procedural dev tasks."""
+    """Run Base vs. SFT on unseen WeightSpaceGym procedural dev tasks using batched generation."""
     out_dir.mkdir(parents=True, exist_ok=True)
     selected_fams = list_families() if families == ["all"] else families
     tasks = [
@@ -273,7 +444,7 @@ def run_eval_gym(
     if has_adapter:
         variants.append(("sft", sft_label, True))
 
-    summary: dict[str, Any] = {"tasks_per_variant": len(tasks), "variants": {}}
+    summary: dict[str, Any] = {"tasks_per_variant": len(tasks), "reasoning_effort": reasoning_effort, "variants": {}}
     for vname, vlabel, use_adapter in variants:
         client = InklingLocalClient(
             model,
@@ -282,33 +453,30 @@ def run_eval_gym(
             use_adapter=use_adapter,
             default_max_tokens=max_tokens,
             default_temperature=temperature,
+            reasoning_effort=reasoning_effort,
+        )
+        results = _run_batched_episodes(
+            client,
+            tasks,
+            batch_size=batch_size,
+            max_turns=5,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            use_whitecircle=False,
         )
         jsonl_path = out_dir / f"gym_{vname}.jsonl"
         by_fam: dict[str, list[dict[str, Any]]] = defaultdict(list)
         all_rows: list[dict[str, Any]] = []
         with jsonl_path.open("w", encoding="utf-8") as fh:
-            for i, (fam, seed, diff) in enumerate(tasks, 1):
-                ep = asyncio.run(
-                    run_single_episode(
-                        client,
-                        vlabel,
-                        fam,
-                        seed=seed,
-                        difficulty=diff,
-                        max_turns=5,
-                        temperature=temperature,
-                        use_whitecircle=False,
-                    )
-                )
+            for i, (_prompt_msgs, ep) in enumerate(results, 1):
                 row = ep.to_dict()
                 row["variant"] = vname
                 fh.write(json.dumps(row) + "\n")
-                fh.flush()
-                by_fam[fam].append(row)
+                by_fam[ep.family].append(row)
                 all_rows.append(row)
                 print(
-                    f"[gym:{vname}] {i}/{len(tasks)} {fam} seed={seed} d={diff} "
-                    f"wss={ep.scorecard.wss:.3f} reward={ep.reward:.3f} exec={ep.exec_ok}",
+                    f"[gym:{vname}] {i}/{len(results)} {ep.family} seed={ep.seed} d={ep.difficulty} "
+                    f"wss={ep.scorecard.wss:.3f} reward={ep.reward:.3f} exec={ep.exec_ok} fmt={ep.format_ok}",
                     flush=True,
                 )
 
@@ -323,6 +491,7 @@ def run_eval_gym(
                 "mean_wss": round(sum(r["scorecard"]["wss"] for r in frows) / n, 4),
                 "mean_reward": round(sum(r["reward"] for r in frows) / n, 4),
                 "exec_rate": round(sum(1 for r in frows if r["exec_ok"]) / n, 4),
+                "format_rate": round(sum(1 for r in frows if r["format_ok"]) / n, 4),
             }
         n_all = max(1, len(all_rows))
         solved_all = sum(1 for r in all_rows if r["scorecard"]["wss"] >= 0.85)
@@ -334,6 +503,7 @@ def run_eval_gym(
             "mean_wss": round(sum(r["scorecard"]["wss"] for r in all_rows) / n_all, 4),
             "mean_reward": round(sum(r["reward"] for r in all_rows) / n_all, 4),
             "exec_rate": round(sum(1 for r in all_rows if r["exec_ok"]) / n_all, 4),
+            "format_rate": round(sum(1 for r in all_rows if r["format_ok"]) / n_all, 4),
             "per_family": per_fam,
         }
 
@@ -381,6 +551,7 @@ def run_eval_wsb(
     has_adapter: bool,
     temperature: float,
     max_tokens: int,
+    reasoning_effort: str,
 ) -> dict[str, Any]:
     """Run Base vs. SFT on held-out WeightSpaceBench V1.0 suites."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -411,7 +582,13 @@ def run_eval_wsb(
     if has_adapter:
         variants.append(("sft", sft_label, True))
 
-    summary: dict[str, Any] = {"tasks_per_variant": len(entries), "wsb_mode": wsb_mode, "benches": benches, "variants": {}}
+    summary: dict[str, Any] = {
+        "tasks_per_variant": len(entries),
+        "wsb_mode": wsb_mode,
+        "benches": benches,
+        "reasoning_effort": reasoning_effort,
+        "variants": {},
+    }
     for vname, vlabel, use_adapter in variants:
         out_jsonl = out_dir / f"wsb_{vname}.jsonl"
         client = InklingLocalClient(
@@ -421,6 +598,7 @@ def run_eval_wsb(
             use_adapter=use_adapter,
             default_max_tokens=max_tokens,
             default_temperature=temperature,
+            reasoning_effort=reasoning_effort,
         )
         wsb_runner.run_suite(
             entries,
@@ -451,11 +629,13 @@ def run_grpo_rollouts(
     seed_offset: int,
     difficulties: list[int],
     group_size: int,
+    batch_size: int,
     temperature: float,
     max_tokens: int,
+    reasoning_effort: str,
     use_whitecircle: bool,
 ) -> dict[str, Any]:
-    """Collect G rollouts per prompt from SFT Inkling-2-Mini and export Halo Offline GRPO JSONL."""
+    """Collect G batched rollouts per prompt from SFT Inkling-2-Mini and export Halo Offline GRPO JSONL."""
     out_dir.mkdir(parents=True, exist_ok=True)
     selected_fams = list_families() if families == ["all"] else families
     tasks = [
@@ -464,6 +644,7 @@ def run_grpo_rollouts(
         for diff in difficulties
         for idx in range(seeds_per_family)
     ]
+    expanded = [t for t in tasks for _ in range(group_size)]
     client = InklingLocalClient(
         model,
         tokenizer,
@@ -471,25 +652,26 @@ def run_grpo_rollouts(
         use_adapter=True,
         default_max_tokens=max_tokens,
         default_temperature=temperature,
+        reasoning_effort=reasoning_effort,
     )
+    results = _run_batched_episodes(
+        client,
+        expanded,
+        batch_size=batch_size,
+        max_turns=5,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        use_whitecircle=use_whitecircle,
+    )
+
     raw_out = out_dir / "grpo_rollouts_raw.jsonl"
     export_out = out_dir / "weightspacegym_grpo.jsonl"
     grouped = []
     with raw_out.open("w", encoding="utf-8") as fh:
-        for i, (fam, seed, diff) in enumerate(tasks, 1):
-            prompt_msgs, eps = asyncio.run(
-                run_rollout_group(
-                    client,
-                    model_label,
-                    fam,
-                    seed=seed,
-                    difficulty=diff,
-                    group_size=group_size,
-                    max_turns=5,
-                    temperature=temperature,
-                    use_whitecircle=use_whitecircle,
-                )
-            )
+        for i, (fam, seed, diff) in enumerate(tasks):
+            slice_res = results[i * group_size : (i + 1) * group_size]
+            prompt_msgs = slice_res[0][0]
+            eps = [ep for _, ep in slice_res]
             grouped.append((prompt_msgs, eps))
             fh.write(
                 json.dumps(
@@ -503,9 +685,8 @@ def run_grpo_rollouts(
                 )
                 + "\n"
             )
-            fh.flush()
             rewards = [round(e.reward, 3) for e in eps]
-            print(f"[grpo] {i}/{len(tasks)} {fam} seed={seed} d={diff} rewards={rewards}", flush=True)
+            print(f"[grpo] {i + 1}/{len(tasks)} {fam} seed={seed} d={diff} rewards={rewards}", flush=True)
 
     stats = export_offline_grpo_jsonl(grouped, export_out, drop_zero_std=True)
     summary = {"tasks": len(tasks), "group_size": group_size, "export_stats": stats}
@@ -528,10 +709,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wsb-dir", type=Path, default=Path("/tmp/WeightSpaceBench"))
     ap.add_argument("--wsb-benches", nargs="+", default=["compile", "control"])
     ap.add_argument("--wsb-mode", choices=("open", "interp", "weights"), default="open")
-    ap.add_argument("--wsb-max-tasks", type=int, default=20)
+    ap.add_argument("--wsb-max-tasks", type=int, default=10)
     ap.add_argument("--group-size", type=int, default=6)
+    ap.add_argument("--batch-size", type=int, default=14)
     ap.add_argument("--temperature", type=float, default=0.0)
-    ap.add_argument("--max-tokens", type=int, default=2048)
+    ap.add_argument("--max-tokens", type=int, default=1024)
+    ap.add_argument("--reasoning-effort", default="none")
     ap.add_argument("--whitecircle", action="store_true")
     ap.add_argument("--out-dir", type=Path, default=Path("/tmp/wsg_eval_out"))
     ap.add_argument("--upload-repo", default="WeightLabs/WeightSpaceGym-EvalLogs")
@@ -556,8 +739,10 @@ def main(argv: list[str] | None = None) -> int:
             difficulties=args.difficulties,
             families=args.families,
             has_adapter=adapter_repo is not None,
+            batch_size=args.batch_size,
             temperature=args.temperature,
             max_tokens=args.max_tokens,
+            reasoning_effort=args.reasoning_effort,
         )
         _upload_outputs(args.upload_repo, args.out_dir, args.upload_prefix)
 
@@ -575,6 +760,7 @@ def main(argv: list[str] | None = None) -> int:
             has_adapter=adapter_repo is not None,
             temperature=args.temperature,
             max_tokens=args.max_tokens,
+            reasoning_effort=args.reasoning_effort,
         )
         _upload_outputs(args.upload_repo, args.out_dir, args.upload_prefix)
 
@@ -590,11 +776,14 @@ def main(argv: list[str] | None = None) -> int:
             seed_offset=args.seed_offset,
             difficulties=args.difficulties,
             group_size=args.group_size,
+            batch_size=args.batch_size,
             temperature=temp,
             max_tokens=args.max_tokens,
+            reasoning_effort=args.reasoning_effort,
             use_whitecircle=args.whitecircle,
         )
-        _upload_outputs(args.upload_repo, args.out_dir, args.upload_prefix)
+        _upload_file(args.upload_repo, args.out_dir / "weightspacegym_grpo.jsonl", "train.jsonl")
+        _upload_outputs("WeightLabs/WeightSpaceGym-EvalLogs", args.out_dir, args.upload_prefix)
 
     return 0
 
