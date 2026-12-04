@@ -40,15 +40,15 @@ learning_rate: 5.0e-06
 weight_decay: 0.01
 lr_scheduler_type: cosine
 warmup_steps: 10
-num_train_epochs: 1.0
+num_train_epochs: 2.0
 
 # --- Sequence Lengths ---
 max_prompt_length: 1024
-max_completion_length: 3072
+max_completion_length: 4096
 
 # --- Output & Logging ---
 output_dir: checkpoints/inkling2-mini-wsp-offline-grpo-lora
-save_steps: 50
+save_steps: 25
 eval_strategy: steps
 eval_steps: 25
 save_total_limit: 2
