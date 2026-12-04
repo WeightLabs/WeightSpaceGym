@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
+
 from .base import BaseWSPFamily
 from .families import (
     BlindTrojanSanitizeFamily,
@@ -50,7 +52,10 @@ def make_task(
 
 
 def grade_submission(oracle: HiddenOracle, submission: Submission) -> Scorecard:
-    return get_family(oracle.family).grade(oracle, submission)
+    try:
+        return get_family(oracle.family).grade(oracle, submission)
+    except (ValueError, TypeError, IndexError, KeyError, ArithmeticError, np.linalg.LinAlgError) as exc:
+        return Scorecard(0.0, 0.0, 0.0, 0.0, 0.0, {"error": f"grading_exception: {type(exc).__name__}: {exc}"})
 
 
 def reference_solve(spec: TaskSpec, oracle: HiddenOracle) -> Submission:

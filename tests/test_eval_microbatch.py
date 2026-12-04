@@ -91,3 +91,28 @@ def test_select_variants_filtering() -> None:
     assert mod._select_variants(False, "base_m", "sft_m", ["base", "sft"]) == [("base", "base_m", False)]
     with pytest.raises(ValueError, match="No matching variants"):
         mod._select_variants(False, "base_m", "sft_m", ["sft"])
+
+
+def test_stitch_and_compress_invalid_shape_grades_zero() -> None:
+    import numpy as np
+    from weightspacegym.registry import grade_submission, make_task
+    from weightspacegym.types import Submission
+
+    # difficulty=2 -> stitch subtask (verify oracle.subtask == "stitch")
+    spec, oracle = make_task("stitch_and_compress", seed=12000, difficulty=2)
+    if oracle.subtask != "stitch":
+        spec, oracle = make_task("stitch_and_compress", seed=12001, difficulty=2)
+    assert oracle.subtask == "stitch"
+    t = oracle.payload["true"]
+    bad = Submission(
+        verdict="stitched",
+        weights={
+            "W1": np.zeros_like(t["W1"]),
+            "b1": np.zeros_like(t["b1"]),
+            "W2": np.zeros((t["W2"].shape[0], t["W2"].shape[1] + 2)),
+            "b2": np.zeros(t["b2"].shape[0] + 4),
+        },
+    )
+    sc = grade_submission(oracle, bad)
+    assert sc.wss == 0.0
+    assert sc.details.get("error") == "invalid_stitched_weight_shape"

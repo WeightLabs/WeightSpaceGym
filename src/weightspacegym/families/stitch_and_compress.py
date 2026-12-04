@@ -171,6 +171,10 @@ class StitchAndCompressFamily(BaseWSPFamily):
             w = submission.weights
             if not all(k in w for k in ("W1", "b1", "W2", "b2")):
                 return Scorecard(0.0, 0.0, 0.0, 0.0, 0.0, {"error": "missing_stitched_weights"})
+            for k in ("W1", "b1", "W2", "b2"):
+                arr = np.asarray(w[k])
+                if arr.shape != np.asarray(t[k]).shape or not np.all(np.isfinite(arr)):
+                    return Scorecard(0.0, 0.0, 0.0, 0.0, 0.0, {"error": "invalid_stitched_weight_shape"})
             y_pred = _mlp(w["W1"], w["b1"], w["W2"], w["b2"], x_eval)
             mse_pred = float(np.mean((y_pred - y_true) ** 2))
             efficacy = self.clamp01(1.0 - mse_pred / (mse_a + 1e-8))
