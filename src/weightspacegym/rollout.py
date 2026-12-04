@@ -13,10 +13,11 @@ from .types import EpisodeResult, Regime, Submission
 
 SYSTEM_PROMPT = (
     "You are a Weight-Space Programming engineer working in an isolated workspace with NumPy installed. "
-    "Inside <python>...</python> tags, write Python scripts that inspect local `.npz` and `.json` files, "
-    "compute exact gauge-invariant or closed-form weight updates, save repaired/edited arrays to `edited_weights.npz` "
-    "when edits are required, and write `submission.json` (`verdict`, `localized_layer`, `localized_indices`, `metrics`). "
-    "You will see stdout/stderr after each execution. Once `submission.json` is written cleanly, reply with `DONE`."
+    "Inside <python>...</python> tags, write Python scripts to solve the task:\n"
+    "1. First inspect all `.npz` and `.json` files in the workspace to print exact keys, shapes, and schema before assuming tensor layout (linear layers use `(out_features, in_features)` layout so `y = x @ W.T + b`).\n"
+    "2. Compute exact gauge-invariant diagnostics, singular-value spectra, or closed-form algebraic updates (avoid blind heuristic edits).\n"
+    "3. Save repaired/edited arrays to `edited_weights.npz` whenever edits/outputs are required, and write `submission.json` (`verdict`, `localized_layer`, `localized_indices`, `metrics`) using the exact `verdict` string requested in the prompt.\n"
+    "You will see stdout/stderr after each execution. Once `submission.json` is written and verified cleanly, reply with `DONE`."
 )
 
 _PY_BLOCK_RE = re.compile(r"<python>\s*(.*?)\s*</python>", re.DOTALL | re.IGNORECASE)
@@ -41,7 +42,7 @@ async def run_single_episode(
     difficulty: int = 2,
     regime: Regime = "open",
     *,
-    max_turns: int = 4,
+    max_turns: int = 5,
     temperature: float = 0.7,
     use_whitecircle: bool = False,
 ) -> EpisodeResult:
@@ -110,7 +111,7 @@ async def run_rollout_group(
     difficulty: int = 2,
     group_size: int = 8,
     *,
-    max_turns: int = 4,
+    max_turns: int = 5,
     temperature: float = 0.8,
     use_whitecircle: bool = False,
 ) -> tuple[list[dict[str, str]], list[EpisodeResult]]:

@@ -104,22 +104,27 @@ async def _collect_local(
     group_size: int,
     use_whitecircle: bool,
     raw_out: Path,
+    concurrency: int = 6,
 ) -> list[dict[str, Any]]:
     from openai import AsyncOpenAI
 
     client = AsyncOpenAI(base_url=base_url, api_key=api_key)
+    sem = asyncio.Semaphore(max(1, concurrency))
+    lock = asyncio.Lock()
     rows: list[dict[str, Any]] = []
+
     with raw_out.open("a", encoding="utf-8") as fh:
-        for fam, seed, diff in tasks:
-            prompt_msgs, episodes = await run_rollout_group(
-                client,
-                model,
-                fam,
-                seed=seed,
-                difficulty=diff,
-                group_size=group_size,
-                use_whitecircle=use_whitecircle,
-            )
+        async def _worker(fam: str, seed: int, diff: int) -> dict[str, Any]:
+            async with sem:
+                prompt_msgs, episodes = await run_rollout_group(
+                    client,
+                    model,
+                    fam,
+                    seed=seed,
+                    difficulty=diff,
+                    group_size=group_size,
+                    use_whitecircle=use_whitecircle,
+                )
             row = {
                 "family": fam,
                 "seed": seed,
@@ -127,9 +132,13 @@ async def _collect_local(
                 "prompt": prompt_msgs,
                 "episodes": [ep.to_dict() for ep in episodes],
             }
-            fh.write(json.dumps(row) + "\n")
-            fh.flush()
-            rows.append(row)
+            async with lock:
+                fh.write(json.dumps(row) + "\n")
+                fh.flush()
+                rows.append(row)
+            return row
+
+        await asyncio.gather(*[_worker(fam, seed, diff) for fam, seed, diff in tasks])
     return rows
 
 
@@ -185,6 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--curriculum-from", type=Path, default=None)
     ap.add_argument("--bump-difficulty", action="store_true")
     ap.add_argument("--local", action="store_true", help="Run locally instead of dispatching to Modal.")
+    ap.add_argument("--concurrency", type=int, default=6, help="Max concurrent task groups in --local mode.")
 
     args = ap.parse_args(argv)
     api_key = os.environ[args.api_key_env]
@@ -217,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
                     group_size=args.group_size,
                     use_whitecircle=args.whitecircle,
                     raw_out=args.raw_out,
+                    concurrency=args.concurrency,
                 )
             )
         else:
