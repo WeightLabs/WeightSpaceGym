@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import contextlib
 import importlib.util
 import json
 import os
+import queue
 import re
 import sys
+import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -237,6 +240,93 @@ class InklingLocalClient:
         temperature: float | None = None,
     ) -> LocalCompletion:
         return self.complete_batch([(system, messages)], max_tokens=max_tokens, temperature=temperature)[0]
+
+
+class MicroBatchedClient:
+    """Thread-safe micro-batcher coalescing concurrent `complete()` calls into `complete_batch()`."""
+
+    def __init__(self, base_client: Any, *, max_batch: int = 6, wait_s: float = 0.15) -> None:
+        self._base = base_client
+        self.model = getattr(base_client, "model", "")
+        self._max_batch = max(1, int(max_batch))
+        self._wait_s = max(0.0, float(wait_s))
+        self._queue: queue.Queue[tuple[str, list[dict[str, str]], int | None, float | None, concurrent.futures.Future[LocalCompletion]] | None] = queue.Queue()
+        self._closed = False
+        self._thread = threading.Thread(target=self._worker_loop, name="MicroBatchedClient", daemon=True)
+        self._thread.start()
+
+    def _worker_loop(self) -> None:
+        while True:
+            first = self._queue.get()
+            if first is None:
+                break
+            batch = [first]
+            stop_after = False
+            deadline = time.monotonic() + self._wait_s
+            while len(batch) < self._max_batch:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                try:
+                    nxt = self._queue.get(timeout=remaining)
+                except queue.Empty:
+                    break
+                if nxt is None:
+                    stop_after = True
+                    break
+                batch.append(nxt)
+
+            grouped: dict[tuple[int | None, float | None], list[Any]] = defaultdict(list)
+            for item in batch:
+                grouped[(item[2], item[3])].append(item)
+
+            for (max_tok, temp), items in grouped.items():
+                prompts = [(it[0], it[1]) for it in items]
+                try:
+                    outputs = self._base.complete_batch(prompts, max_tokens=max_tok, temperature=temp)
+                    if len(outputs) != len(items):
+                        raise RuntimeError(
+                            f"complete_batch returned {len(outputs)} completions for {len(items)} requests"
+                        )
+                    for it, out in zip(items, outputs, strict=True):
+                        if not it[4].done():
+                            it[4].set_result(out)
+                except Exception as exc:
+                    for it in items:
+                        if not it[4].done():
+                            it[4].set_exception(exc)
+
+            if stop_after:
+                break
+
+    def complete(
+        self,
+        system: str,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+    ) -> LocalCompletion:
+        if self._closed:
+            raise RuntimeError("MicroBatchedClient is closed")
+        fut: concurrent.futures.Future[LocalCompletion] = concurrent.futures.Future()
+        self._queue.put((system, messages, max_tokens, temperature, fut))
+        return fut.result()
+
+    def end(self) -> None:
+        """No-op per-worker hook; worker teardown must not stop the shared batcher."""
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._queue.put(None)
+            self._thread.join(timeout=10.0)
+
+    def __enter__(self) -> MicroBatchedClient:
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
 
 
 def load_inkling_and_adapter(
@@ -555,6 +645,7 @@ def run_eval_wsb(
     temperature: float,
     max_tokens: int,
     reasoning_effort: str,
+    wsb_workers: int = 6,
 ) -> dict[str, Any]:
     """Run Base vs. SFT on held-out WeightSpaceBench V1.0 suites."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -603,16 +694,18 @@ def run_eval_wsb(
             default_temperature=temperature,
             reasoning_effort=reasoning_effort,
         )
-        wsb_runner.run_suite(
-            entries,
-            mode=wsb_mode,
-            model_spec=vlabel,
-            out_path=out_jsonl,
-            workers=1,
-            resume=False,
-            stagger_s=0.0,
-            client_factory=lambda c=client: c,
-        )
+        effective_workers = max(1, int(wsb_workers))
+        with MicroBatchedClient(client, max_batch=effective_workers, wait_s=0.15) as batched_client:
+            wsb_runner.run_suite(
+                entries,
+                mode=wsb_mode,
+                model_spec=vlabel,
+                out_path=out_jsonl,
+                workers=effective_workers,
+                resume=False,
+                stagger_s=0.0,
+                client_factory=lambda c=batched_client: c,
+            )
         summary["variants"][vname] = eval_wsb_mod.summarize_results(out_jsonl, model_label=vlabel, mode=wsb_mode)
 
     (out_dir / "wsb_eval_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -728,6 +821,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wsb-benches", nargs="+", default=["compile", "control"])
     ap.add_argument("--wsb-mode", choices=("open", "interp", "weights"), default="open")
     ap.add_argument("--wsb-max-tasks", type=int, default=10)
+    ap.add_argument("--wsb-workers", type=int, default=6)
     ap.add_argument("--group-size", type=int, default=6)
     ap.add_argument("--batch-size", type=int, default=14)
     ap.add_argument("--temperature", type=float, default=0.0)
@@ -761,6 +855,7 @@ def main(argv: list[str] | None = None) -> int:
             temperature=args.temperature,
             max_tokens=args.max_tokens,
             reasoning_effort=args.reasoning_effort,
+            wsb_workers=args.wsb_workers,
         )
         _upload_outputs(args.upload_repo, args.out_dir, args.upload_prefix)
 
@@ -779,6 +874,7 @@ def main(argv: list[str] | None = None) -> int:
             temperature=args.temperature,
             max_tokens=args.max_tokens,
             reasoning_effort=args.reasoning_effort,
+            wsb_workers=args.wsb_workers,
         )
         _upload_outputs(args.upload_repo, args.out_dir, args.upload_prefix)
 
