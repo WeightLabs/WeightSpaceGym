@@ -15,13 +15,12 @@ set -euo pipefail
 nvidia-smi
 rm -rf /tmp/WeightSpaceGym /tmp/WeightSpaceBench /tmp/wsg_eval_out
 git clone --depth 1 https://github.com/WeightLabs/WeightSpaceGym.git /tmp/WeightSpaceGym
-pip install --no-deps --no-build-isolation -q -e /tmp/WeightSpaceGym
 if [[ "${MODE}" == "eval-wsb" || "${MODE}" == "eval-all" ]]; then
   git clone --depth 1 https://github.com/WeightLabs/WeightSpaceBench.git /tmp/WeightSpaceBench
   PYTHONPATH=/tmp/WeightSpaceBench python /tmp/WeightSpaceBench/scripts/fetch_assets.py --suite compile
   PYTHONPATH=/tmp/WeightSpaceBench python /tmp/WeightSpaceBench/scripts/fetch_assets.py --suite control
 fi
-python /tmp/WeightSpaceGym/scripts/eval_inkling_hf.py \
+PYTHONPATH=/tmp/WeightSpaceGym/src python /tmp/WeightSpaceGym/scripts/eval_inkling_hf.py \
   --mode "${MODE}" \
   --wsb-dir /tmp/WeightSpaceBench \
   --out-dir /tmp/wsg_eval_out \
