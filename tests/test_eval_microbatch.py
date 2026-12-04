@@ -79,3 +79,15 @@ def test_microbatched_client_propagates_exceptions() -> None:
     with mod.MicroBatchedClient(FailingBase(), max_batch=4, wait_s=0.05) as batched:
         with pytest.raises(ValueError, match="boom"):
             batched.complete("sys", [{"role": "user", "content": "x"}])
+
+
+def test_select_variants_filtering() -> None:
+    mod = _load_eval_module()
+    assert mod._select_variants(True, "base_m", "sft_m", None) == [
+        ("base", "base_m", False),
+        ("sft", "sft_m", True),
+    ]
+    assert mod._select_variants(True, "base_m", "sft_m", ["sft"]) == [("sft", "sft_m", True)]
+    assert mod._select_variants(False, "base_m", "sft_m", ["base", "sft"]) == [("base", "base_m", False)]
+    with pytest.raises(ValueError, match="No matching variants"):
+        mod._select_variants(False, "base_m", "sft_m", ["sft"])

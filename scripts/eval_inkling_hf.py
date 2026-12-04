@@ -506,6 +506,26 @@ def _run_batched_episodes(
     return all_out
 
 
+def _select_variants(
+    has_adapter: bool,
+    base_label: str,
+    sft_label: str,
+    selected_variants: list[str] | None = None,
+) -> list[tuple[str, str, bool]]:
+    """Select ordered `(variant_name, label, use_adapter)` entries matching requested filters."""
+    candidates: list[tuple[str, str, bool]] = [("base", base_label, False)]
+    if has_adapter:
+        candidates.append(("sft", sft_label, True))
+    if selected_variants:
+        wanted = set(selected_variants)
+        candidates = [c for c in candidates if c[0] in wanted]
+    if not candidates:
+        raise ValueError(
+            f"No matching variants for has_adapter={has_adapter}, selected_variants={selected_variants}"
+        )
+    return candidates
+
+
 def run_eval_gym(
     model: Any,
     tokenizer: Any,
@@ -522,6 +542,9 @@ def run_eval_gym(
     temperature: float,
     max_tokens: int,
     reasoning_effort: str,
+    selected_variants: list[str] | None = None,
+    upload_repo: str | None = None,
+    upload_prefix: str | None = None,
 ) -> dict[str, Any]:
     """Run Base vs. SFT on unseen WeightSpaceGym procedural dev tasks using batched generation."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -533,9 +556,7 @@ def run_eval_gym(
         for idx in range(seeds_per_family)
     ]
 
-    variants = [("base", base_label, False)]
-    if has_adapter:
-        variants.append(("sft", sft_label, True))
+    variants = _select_variants(has_adapter, base_label, sft_label, selected_variants)
 
     summary: dict[str, Any] = {"tasks_per_variant": len(tasks), "reasoning_effort": reasoning_effort, "variants": {}}
     for vname, vlabel, use_adapter in variants:
@@ -599,8 +620,10 @@ def run_eval_gym(
             "format_rate": round(sum(1 for r in all_rows if r["format_ok"]) / n_all, 4),
             "per_family": per_fam,
         }
+        (out_dir / "gym_eval_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        if upload_repo and upload_prefix:
+            _upload_outputs(upload_repo, out_dir, upload_prefix)
 
-    (out_dir / "gym_eval_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print("=== WeightSpaceGym Base vs. SFT Summary ===", flush=True)
     print(json.dumps(summary, indent=2), flush=True)
     return summary
@@ -646,6 +669,9 @@ def run_eval_wsb(
     max_tokens: int,
     reasoning_effort: str,
     wsb_workers: int = 6,
+    selected_variants: list[str] | None = None,
+    upload_repo: str | None = None,
+    upload_prefix: str | None = None,
 ) -> dict[str, Any]:
     """Run Base vs. SFT on held-out WeightSpaceBench V1.0 suites."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -672,9 +698,7 @@ def run_eval_wsb(
     entries = _stratify_wsb_entries(entries, max_tasks)
     print(f"Selected {len(entries)} WSB V1.0 tasks across benches={benches} (mode={wsb_mode})", flush=True)
 
-    variants = [("base", base_label, False)]
-    if has_adapter:
-        variants.append(("sft", sft_label, True))
+    variants = _select_variants(has_adapter, base_label, sft_label, selected_variants)
 
     summary: dict[str, Any] = {
         "tasks_per_variant": len(entries),
@@ -707,8 +731,10 @@ def run_eval_wsb(
                 client_factory=lambda c=batched_client: c,
             )
         summary["variants"][vname] = eval_wsb_mod.summarize_results(out_jsonl, model_label=vlabel, mode=wsb_mode)
+        (out_dir / "wsb_eval_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        if upload_repo and upload_prefix:
+            _upload_outputs(upload_repo, out_dir, upload_prefix)
 
-    (out_dir / "wsb_eval_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print("=== Held-Out WeightSpaceBench V1.0 Base vs. SFT Summary ===", flush=True)
     print(json.dumps(summary, indent=2), flush=True)
     return summary
@@ -813,6 +839,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--adapter-repo", default="WeightLabs/Inkling-2-Mini-WSP-SFT-LoRA")
     ap.add_argument("--adapter-subfolder", default="checkpoint-48")
     ap.add_argument("--no-adapter", action="store_true", help="Evaluate base model only.")
+    ap.add_argument("--variants", nargs="+", choices=("base", "sft"), default=["base", "sft"])
     ap.add_argument("--families", nargs="+", default=["all"])
     ap.add_argument("--seeds-per-family", type=int, default=2)
     ap.add_argument("--seed-offset", type=int, default=9000)
@@ -855,9 +882,10 @@ def main(argv: list[str] | None = None) -> int:
             temperature=args.temperature,
             max_tokens=args.max_tokens,
             reasoning_effort=args.reasoning_effort,
-            wsb_workers=args.wsb_workers,
+            selected_variants=args.variants,
+            upload_repo=args.upload_repo,
+            upload_prefix=args.upload_prefix,
         )
-        _upload_outputs(args.upload_repo, args.out_dir, args.upload_prefix)
 
     if args.mode in ("eval-wsb", "eval-all"):
         run_eval_wsb(
@@ -875,8 +903,10 @@ def main(argv: list[str] | None = None) -> int:
             max_tokens=args.max_tokens,
             reasoning_effort=args.reasoning_effort,
             wsb_workers=args.wsb_workers,
+            selected_variants=args.variants,
+            upload_repo=args.upload_repo,
+            upload_prefix=args.upload_prefix,
         )
-        _upload_outputs(args.upload_repo, args.out_dir, args.upload_prefix)
 
     if args.mode == "grpo-rollouts":
         temp = args.temperature if args.temperature > 0.0 else 0.8
